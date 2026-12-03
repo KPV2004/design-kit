@@ -19,9 +19,9 @@
   #tb button:disabled { opacity:.35; cursor:not-allowed; }
   #tb :focus-visible { outline:2px solid rgb(var(--c-focus-ring)); outline-offset:2px; }
   #tb.collapsed .tb-body { display:none; }
-  #stage { display:flex; gap:16px; padding:16px; align-items:flex-start; }
-  #device { flex:1; display:flex; justify-content:center; overflow:auto; }
-  #frame { background: rgb(var(--c-bg-page)); border:0; display:block; }
+  #stage { display:flex; gap:16px; padding:16px; align-items:flex-start; position:relative; }
+  #device { flex:1; min-width:0; display:flex; justify-content:center; overflow:auto; }
+  #frame { background: rgb(var(--c-bg-page)); border:0; display:block; box-sizing:border-box; }
   .vp-desktop #frame { width:100%; min-width:1024px; height:calc(100vh - var(--tbh) - 32px); border-radius:8px; box-shadow:0 1px 3px #0002; }
   .vp-tablet  #frame { width:768px; height:1024px; border:12px solid #18181b; border-radius:28px; }
   .vp-mobile  #frame { width:414px; height:868px; border:12px solid #18181b; border-radius:44px; }
@@ -181,6 +181,7 @@
 .mk-pin.missing { background:#b91c1c; box-shadow:0 0 0 3px #fecaca; }
 .mk-pin:focus-visible { outline:3px solid #1d4ed8; outline-offset:2px; }
 .mk-comp-hover { outline:2px solid #e11d48 !important; outline-offset:2px !important; cursor:crosshair; }
+.mk-pick { outline:3px solid #7c3aed !important; outline-offset:2px !important; }
 body.is-commenting .screen { cursor:crosshair; }
 
 /* ---- Comments panel (3.1 review UI, same as the wireframe) ---- */
@@ -221,6 +222,12 @@ body.is-commenting .screen { cursor:crosshair; }
 .n-notes summary { cursor: pointer; font-weight: 600; color: #283233; }
 
 @media (max-width: 700px) {
+  /* 375: the frame scrolls inside its own box (or shrinks); the page itself never scrolls sideways. */
+  #stage { display: block; padding: 8px; }
+  #device { display: block; width: 100%; min-width: 0; overflow: hidden; }
+  .vp-desktop #frame { min-width: 0; width: 100%; height: calc(100vh - var(--tbh, 48px) - 16px); }
+  .vp-tablet #frame, .vp-mobile #frame { width: 100%; max-width: 100%; height: 70vh; }
+  #screen-select { max-width: 130px; }
   #notes { position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; width: auto; max-height: 60vh; overflow: auto;
     border-radius: 12px 12px 0 0; border-top: 1px solid #e5eaeb; box-shadow: 0 -8px 24px rgb(0 0 0 / .15); display: none; }
   body.c-sheet-open #notes { display: block; }

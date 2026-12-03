@@ -142,279 +142,9 @@
   const byId = id => screens.find(s => s.id === id);
   const firstId = () => ids.includes(location.hash.slice(1)) ? location.hash.slice(1) : ids[0];
 
-  if (FRAME) {
-    /* ---------- Frame mode: the actual screens ---------- */
-    let curState = 'default';
-    function applyState(st) {
-      curState = st;
-      const scr = document.querySelector('.screen.active'); if (!scr) return;
-      const variants = scr.querySelectorAll('[data-state]'); if (!variants.length) return;
-      const has = [...variants].some(v => v.dataset.state === st);
-      variants.forEach(v => v.classList.toggle('show', v.dataset.state === (has ? st : 'default')));
-    }
-    window.showScreen = function (id) {
-      if (!byId(id)) return;
-      screens.forEach(s => s.classList.toggle('active', s.id === id));
-      applyState(curState);
-      window.scrollTo(0, 0);
-      if (location.hash !== '#' + id) history.replaceState(null, '', '#' + id);
-      parent.postMessage({ type: 'screen', id }, '*');
-    };
-    window.addEventListener('message', e => {
-      const d = e.data || {};
-      if (d.type === 'go') showScreen(d.id);
-      if (d.type === 'state') applyState(d.value);
-      if (d.type === 'anno') document.body.classList.toggle('hide-anno', !d.value);
-      if (d.type === 'theme') applyTheme(d.value);
-      // live --c-* values (channels string) mirrored from the shell — realtime theme/design edits
-      if (d.type === 'theme-vars' && d.map) for (const [t, v] of Object.entries(d.map)) document.documentElement.style.setProperty('--c-' + t, v);
-    });
-    window.addEventListener('hashchange', () => showScreen(location.hash.slice(1)));
-
-    /* ---------- Component comments inside the frame ---------- */
-    const STABLE = /^(wf-|mk-)/;
-    let commentMode = false, pins = [];
-    const active = () => document.querySelector('.screen.active');
-    function selectorFor(el, root) {
-      const parts = []; let node = el;
-      while (node && node !== root && node.nodeType === 1 && parts.length < 6) {
-        let part = node.tagName.toLowerCase();
-        const cls = [...node.classList].filter(c => STABLE.test(c) && c !== 'mk-comp-hover');
-        if (cls.length) part += '.' + cls.map(c => CSS.escape(c)).join('.');
-        else if (node.id) part = '#' + CSS.escape(node.id);
-        parts.unshift(part); node = node.parentElement;
-      }
-      return parts.join(' > ');
-    }
-    function componentOf(el, root) {
-      if (!el || el === root) return null;
-      const data = {};
-      for (const a of el.attributes) if (a.name.startsWith('data-') && !a.name.startsWith('data-c') && a.name !== 'data-state') data[a.name] = a.value;
-      return {
-        tag: el.tagName.toLowerCase(),
-        id: el.id || null,
-        classes: [...el.classList].filter(c => STABLE.test(c) && c !== 'mk-comp-hover').sort(),
-        data,
-        label: (el.getAttribute('aria-label') || el.getAttribute('alt') || el.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 60),
-        selector: selectorFor(el, root),
-      };
-    }
-    function resolveComponent(comp, root) {
-      if (!comp || !root) return null;
-      if (comp.id) { const byId = root.querySelector('#' + CSS.escape(comp.id)); if (byId) return byId; }
-      const entries = Object.entries(comp.data || {});
-      if (entries.length) {
-        const hit = [...root.querySelectorAll(comp.tag || '*')].find(el => entries.every(([k, v]) => el.getAttribute(k) === v));
-        if (hit) return hit;
-      }
-      if (comp.classes && comp.classes.length) {
-        const sel = (comp.tag || '*') + '.' + comp.classes.map(c => CSS.escape(c)).join('.');
-        const list = [...root.querySelectorAll(sel)];
-        if (list.length === 1) return list[0];
-        if (list.length > 1) return list.find(el => (el.getAttribute('aria-label') || el.innerText || '').replace(/\s+/g, ' ').trim().startsWith((comp.label || '').slice(0, 24))) || list[0];
-      }
-      if (comp.selector) { try { return root.querySelector(comp.selector); } catch {} }
-      return null;
-    }
-    const chip = comp => !comp ? '' : `${comp.classes && comp.classes.length ? comp.classes.join('.') : comp.tag} · ${comp.label || '—'}`;
-
-    function pinLayer() {
-      const screen = active(); if (!screen) return null;
-      let layer = screen.querySelector(':scope > .mk-pin-layer');
-      if (!layer) {
-        layer = document.createElement('div');
-        layer.className = 'mk-pin-layer';
-        layer.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:40';
-        if (getComputedStyle(screen).position === 'static') screen.style.position = 'relative';
-        screen.appendChild(layer);
-      }
-      return layer;
-    }
-    function renderPins() {
-      const screen = active(); if (!screen) return;
-      const layer = pinLayer(); layer.innerHTML = '';
-      pins.filter(p => p.screen === screen.id).forEach((p, i) => {
-        const el = p.component ? resolveComponent(p.component, screen) : null;
-        const host = el || screen;
-        const sr = screen.getBoundingClientRect(), hr = host.getBoundingClientRect();
-        const hidden = Boolean(el) && (hr.width === 0 || hr.height === 0);
-        const missing = Boolean(p.component) && (!el || hidden);
-        const x = el && !hidden ? (hr.left + hr.width / 2 - sr.left) / sr.width * 100 : (p.x ?? 50);
-        const y = el && !hidden ? (hr.top + hr.height / 2 - sr.top) / sr.height * 100 : (p.y ?? 50);
-        const b = document.createElement('button');
-        b.type = 'button'; b.className = 'mk-pin' + (p.done ? ' done' : '') + (missing ? ' missing' : '');
-        b.style.left = x + '%'; b.style.top = y + '%';
-        b.textContent = i + 1;
-        b.title = missing ? `Comment ${i + 1} — Can't find this component` : `Comment ${i + 1}${p.component ? ' on ' + chip(p.component) : ''}`;
-        b.setAttribute('aria-label', b.title);
-        b.onclick = e => { e.stopPropagation(); parent.postMessage({ type: 'comment-focus', id: p.id }, '*'); };
-        layer.appendChild(b);
-      });
-    }
-    document.addEventListener('mousemove', e => {
-      if (!commentMode) return;
-      const screen = active(); if (!screen) return;
-      screen.querySelectorAll('.mk-comp-hover').forEach(el => el.classList.remove('mk-comp-hover'));
-      const t = e.target;
-      if (t && t !== screen && !t.closest('.mk-pin')) t.classList.add('mk-comp-hover');
-    }, true);
-    document.addEventListener('click', e => {
-      if (!commentMode) return;
-      const screen = active(); if (!screen) return;
-      if (e.target.closest('.mk-pin')) return;
-      e.preventDefault(); e.stopPropagation();
-      const sr = screen.getBoundingClientRect();
-      const comp = componentOf(e.target, screen);
-      screen.querySelectorAll('.mk-comp-hover').forEach(el => el.classList.remove('mk-comp-hover'));
-      parent.postMessage({
-        type: 'comment-add', screen: screen.id, component: comp,
-        x: +(((e.clientX - sr.left) / sr.width) * 100).toFixed(1),
-        y: +(((e.clientY - sr.top) / sr.height) * 100).toFixed(1),
-      }, '*');
-    }, true);
-    window.addEventListener('message', e => {
-      const d = e.data || {};
-      if (d.type === 'comment-mode') {
-        commentMode = Boolean(d.value);
-        document.body.classList.toggle('is-commenting', commentMode);
-      }
-      if (d.type === 'pins') { pins = d.list || []; renderPins(); }
-    });
-    const _showScreen = window.showScreen;
-    window.showScreen = function (id) { _showScreen(id); requestAnimationFrame(renderPins); };
-    window.addEventListener('resize', () => renderPins());
-
-    /* ---------- Keyboard & ARIA behavior (WAI-ARIA authoring patterns) ---------- */
-    const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
-    const visible = el => !!(el && el.offsetParent !== null);
-    // Tabs: roving tabindex, selection follows focus
-    function selectTab(tab, focus) {
-      const list = tab.closest('[role="tablist"]'); if (!list) return;
-      list.querySelectorAll('[role="tab"]').forEach(t => {
-        const on = t === tab;
-        t.setAttribute('aria-selected', String(on)); t.tabIndex = on ? 0 : -1;
-        const panel = t.getAttribute('aria-controls') && document.getElementById(t.getAttribute('aria-controls'));
-        if (panel) panel.hidden = !on;
-      });
-      if (focus) tab.focus();
-    }
-    // Runs after the gallery renders (see bottom) so every tablist / menu on the page is initialised
-    function initWidgets() {
-      document.querySelectorAll('[role="tablist"]').forEach(list => {
-        const sel = list.querySelector('[role="tab"][aria-selected="true"]') || list.querySelector('[role="tab"]');
-        if (sel) selectTab(sel, false);
-      });
-      document.querySelectorAll('[aria-haspopup="menu"][aria-controls]').forEach(b => { b.setAttribute('aria-expanded', 'false'); const m = menuOf(b); if (m) m.hidden = true; });
-    }
-    // Dialogs: openDialog / closeDialog on a .mk-scrim (or any element) holding [role=dialog]
-    const dialogStack = [];
-    window.openDialog = function (id) {
-      const scrim = document.getElementById(id); if (!scrim) return;
-      dialogStack.push({ scrim, opener: document.activeElement });
-      scrim.classList.remove('hidden'); scrim.hidden = false;
-      const dlg = scrim.matches('[role="dialog"]') ? scrim : scrim.querySelector('[role="dialog"]') || scrim;
-      const target = dlg.querySelector('[autofocus]') || [...dlg.querySelectorAll(FOCUSABLE)].find(visible);
-      (target || dlg).focus();
-    };
-    window.closeDialog = function (id) {
-      const i = id ? dialogStack.findIndex(d => d.scrim.id === id) : dialogStack.length - 1;
-      if (i < 0) { document.getElementById(id)?.classList.add('hidden'); return; } // shown statically, never opened
-      const [{ scrim, opener }] = dialogStack.splice(i, 1);
-      scrim.classList.add('hidden');
-      if (opener && document.contains(opener)) opener.focus();
-    };
-    // Menus: button[aria-haspopup=menu][aria-controls] + [role=menu] > [role=menuitem]
-    function menuOf(btn) { return document.getElementById(btn.getAttribute('aria-controls')); }
-    function openMenu(btn, last) {
-      const m = menuOf(btn); if (!m) return;
-      m.hidden = false; btn.setAttribute('aria-expanded', 'true');
-      const items = [...m.querySelectorAll('[role="menuitem"]')]; (last ? items[items.length - 1] : items[0])?.focus();
-    }
-    function closeMenu(btn, refocus) {
-      const m = menuOf(btn); if (!m) return;
-      m.hidden = true; btn.setAttribute('aria-expanded', 'false'); if (refocus) btn.focus();
-    }
-    document.addEventListener('click', e => {
-      const t = e.target;
-      const tab = t.closest('[role="tab"]'); if (tab) selectTab(tab, false);
-      const sw = t.closest('[role="switch"]'); if (sw && !sw.disabled) sw.setAttribute('aria-checked', String(sw.getAttribute('aria-checked') !== 'true'));
-      const chip = t.closest('.mk-chip[aria-pressed]');
-      if (chip) {
-        const group = chip.closest('[data-select="single"]');
-        if (group) group.querySelectorAll('.mk-chip[aria-pressed]').forEach(c => c.setAttribute('aria-pressed', String(c === chip)));
-        else chip.setAttribute('aria-pressed', String(chip.getAttribute('aria-pressed') !== 'true'));
-      }
-      const mb = t.closest('[aria-haspopup="menu"][aria-controls]');
-      document.querySelectorAll('[aria-haspopup="menu"][aria-expanded="true"]').forEach(b => { if (b !== mb) closeMenu(b, false); });
-      if (mb) mb.getAttribute('aria-expanded') === 'true' ? closeMenu(mb, false) : openMenu(mb, false);
-      else if (t.closest('[role="menuitem"]')) { const m = t.closest('[role="menu"]'); const b = m && document.querySelector(`[aria-controls="${m.id}"]`); if (b) closeMenu(b, true); }
-    });
-    document.addEventListener('keydown', e => {
-      const t = e.target;
-      // Tabs
-      const tab = t.closest?.('[role="tab"]');
-      if (tab) {
-        const tabs = [...tab.closest('[role="tablist"]').querySelectorAll('[role="tab"]')], i = tabs.indexOf(tab);
-        const next = { ArrowRight: tabs[(i + 1) % tabs.length], ArrowLeft: tabs[(i - 1 + tabs.length) % tabs.length], Home: tabs[0], End: tabs[tabs.length - 1] }[e.key];
-        if (next) { e.preventDefault(); selectTab(next, true); return; }
-      }
-      // Menu button
-      const mb = t.closest?.('[aria-haspopup="menu"][aria-controls]');
-      if (mb && ['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(e.key)) { e.preventDefault(); openMenu(mb, e.key === 'ArrowUp'); return; }
-      const item = t.closest?.('[role="menuitem"]');
-      if (item) {
-        const m = item.closest('[role="menu"]'), items = [...m.querySelectorAll('[role="menuitem"]')], i = items.indexOf(item);
-        const next = { ArrowDown: items[(i + 1) % items.length], ArrowUp: items[(i - 1 + items.length) % items.length], Home: items[0], End: items[items.length - 1] }[e.key];
-        if (next) { e.preventDefault(); next.focus(); return; }
-        const b = document.querySelector(`[aria-controls="${m.id}"]`);
-        if (e.key === 'Escape' && b) { e.preventDefault(); closeMenu(b, true); return; }
-        if (e.key === 'Tab' && b) closeMenu(b, false);
-      }
-      // Dialog: Esc closes, Tab stays inside
-      const top = dialogStack[dialogStack.length - 1];
-      if (top && !top.scrim.classList.contains('hidden')) {
-        if (e.key === 'Escape') { e.preventDefault(); closeDialog(top.scrim.id); return; }
-        if (e.key === 'Tab') {
-          const f = [...top.scrim.querySelectorAll(FOCUSABLE)].filter(visible); if (!f.length) return;
-          const first = f[0], last = f[f.length - 1];
-          if (e.shiftKey && (document.activeElement === first || !top.scrim.contains(document.activeElement))) { e.preventDefault(); last.focus(); }
-          else if (!e.shiftKey && (document.activeElement === last || !top.scrim.contains(document.activeElement))) { e.preventDefault(); first.focus(); }
-        }
-      }
-    });
-
-
-    // Design-system swatches with contrast vs white / dark text
-    (function renderSwatches() {
-      const wrap = document.getElementById('swatches'); if (!wrap) return;
-      const lum = h => { const c=[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)/255).map(x=>x<=0.03928?x/12.92:((x+0.055)/1.055)**2.4); return 0.2126*c[0]+0.7152*c[1]+0.0722*c[2]; };
-      const ratio = (a,b) => { const [x,y]=[lum(a),lum(b)].sort((m,n)=>n-m); return (x+0.05)/(y+0.05); };
-      Object.entries(tokens).forEach(([name, scale]) => {
-        const row = document.createElement('div');
-        row.innerHTML = `<p class="font-medium mb-2">${name}</p><div class="flex flex-wrap gap-2"></div>`;
-        Object.entries(scale).forEach(([k, hex]) => {
-          const w = ratio(hex,'#ffffff'), d = ratio(hex,'#0f172a');
-          const c = document.createElement('div');
-          c.className = 'w-28 rounded-md p-2 text-xs';
-          c.style.background = hex; c.style.color = w >= d ? '#ffffff' : '#0f172a';
-          c.innerHTML = `<div class="font-semibold">${name}-${k}</div><div>${hex}</div><div>on white ${w.toFixed(1)} · on dark ${d.toFixed(1)}</div>`;
-          row.querySelector('div').appendChild(c);
-        });
-        wrap.appendChild(row);
-      });
-    })();
-    // Icon map preview
-    (function renderIcons() {
-      const grid = document.getElementById('icon-grid'); if (!grid) return;
-      const prefixes = [...new Set(Object.values(icons).map(n => n.split(':')[0]))];
-      document.getElementById('icon-set').textContent = '· ' + prefixes.join(', ') + (prefixes.length > 1 ? ' ⚠ mixed icon sets' : '');
-      grid.innerHTML = Object.entries(icons).map(([k, n]) =>
-        `<div class="border border-neutral-200 rounded-md p-3 text-center"><iconify-icon icon="${n}" width="24" class="text-neutral-700"></iconify-icon>
-         <div class="text-xs mt-1 font-medium">${k}</div><div class="text-[11px] text-neutral-500 break-all">${n}</div></div>`).join('');
-    })();
     // Component gallery — every mk-* component with copyable markup. Icons come from the project's
     // `icons` map (add/edit/delete/search/retry/empty) so the gallery never introduces a second set.
-    (function renderComponents() {
+    function renderComponentGallery() {
       const wrap = document.getElementById('component-gallery'); if (!wrap) return;
       const ic = (k, w = 20) => icons[k] ? `<iconify-icon icon="${icons[k]}" width="${w}" aria-hidden="true"></iconify-icon>` : '';
       const G = [
@@ -564,7 +294,368 @@
         try { await navigator.clipboard.writeText(text); } catch {}
         b.textContent = 'Copied'; setTimeout(() => b.textContent = 'Copy', 1500);
       });
+    }
+
+  if (FRAME) {
+    /* ---------- Frame mode: the actual screens ---------- */
+    let curState = 'default';
+    function applyState(st) {
+      curState = st;
+      const scr = document.querySelector('.screen.active'); if (!scr) return;
+      const variants = scr.querySelectorAll('[data-state]');
+      if (variants.length) {
+        const has = [...variants].some(v => v.dataset.state === st);
+        variants.forEach(v => v.classList.toggle('show', v.dataset.state === (has ? st : 'default')));
+      }
+      // Visibility changed, so the shell's missing list must be recomputed.
+      requestAnimationFrame(renderPins);
+    }
+    window.showScreen = function (id) {
+      if (!byId(id)) return;
+      screens.forEach(s => s.classList.toggle('active', s.id === id));
+      applyState(curState);
+      window.scrollTo(0, 0);
+      if (location.hash !== '#' + id) history.replaceState(null, '', '#' + id);
+      parent.postMessage({ type: 'screen', id }, '*');
+    };
+    window.addEventListener('message', e => {
+      const d = e.data || {};
+      if (d.type === 'go') showScreen(d.id);
+      if (d.type === 'state') applyState(d.value);
+      if (d.type === 'anno') document.body.classList.toggle('hide-anno', !d.value);
+      if (d.type === 'theme') applyTheme(d.value);
+      // live --c-* values (channels string) mirrored from the shell — realtime theme/design edits
+      if (d.type === 'theme-vars' && d.map) for (const [t, v] of Object.entries(d.map)) document.documentElement.style.setProperty('--c-' + t, v);
+    });
+    window.addEventListener('hashchange', () => showScreen(location.hash.slice(1)));
+
+    /* ---------- Component comments inside the frame ---------- */
+    const STABLE = /^(wf-|mk-)/;
+    let commentMode = false, pins = [];
+    const active = () => document.querySelector('.screen.active');
+    function selectorFor(el, root) {
+      const parts = []; let node = el;
+      while (node && node !== root && node.nodeType === 1 && parts.length < 6) {
+        let part = node.tagName.toLowerCase();
+        const cls = [...node.classList].filter(c => STABLE.test(c) && c !== 'mk-comp-hover');
+        if (cls.length) part += '.' + cls.map(c => CSS.escape(c)).join('.');
+        else if (node.id) part = '#' + CSS.escape(node.id);
+        parts.unshift(part); node = node.parentElement;
+      }
+      return parts.join(' > ');
+    }
+    function componentOf(el, root) {
+      if (!el || el === root) return null;
+      const data = {};
+      for (const a of el.attributes) if (a.name.startsWith('data-') && !a.name.startsWith('data-c') && a.name !== 'data-state') data[a.name] = a.value;
+      return {
+        tag: el.tagName.toLowerCase(),
+        id: el.id || null,
+        classes: [...el.classList].filter(c => STABLE.test(c) && c !== 'mk-comp-hover').sort(),
+        data,
+        label: (el.getAttribute('aria-label') || el.getAttribute('alt') || el.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 60),
+        selector: selectorFor(el, root),
+      };
+    }
+    /** Same rule as the wireframe engine: an id or data-* that is gone means missing, not a
+        fallback to a leftover class; classes alone must name one element or one label. */
+    function resolveComponent(comp, root) {
+      if (!comp || !root) return null;
+      const labelMatches = el => {
+        const label = (comp.label || '').trim();
+        if (!label) return false;
+        return (el.getAttribute('aria-label') || el.innerText || '').replace(/\s+/g, ' ').trim().startsWith(label.slice(0, 24));
+      };
+      if (comp.id) return root.querySelector('#' + CSS.escape(comp.id)) || null;
+      const entries = Object.entries(comp.data || {});
+      if (entries.length) {
+        const candidates = [...root.querySelectorAll(comp.tag || '*')].filter(el => entries.every(([k, v]) => el.getAttribute(k) === v));
+        if (candidates.length === 1) return candidates[0];
+        const named = candidates.filter(labelMatches);
+        return named.length === 1 ? named[0] : null;
+      }
+      if (comp.classes && comp.classes.length) {
+        const list = [...root.querySelectorAll((comp.tag || '*') + '.' + comp.classes.map(c => CSS.escape(c)).join('.'))];
+        const named = list.filter(labelMatches);
+        if (named.length === 1) return named[0];
+        if (list.length === 1 && !(comp.label || '').trim()) return list[0];
+        return null;
+      }
+      if (comp.selector) { try { return root.querySelector(comp.selector) || null; } catch { return null; } }
+      return null;
+    }
+    const chip = comp => !comp ? '' : `${comp.classes && comp.classes.length ? comp.classes.join('.') : comp.tag} · ${comp.label || '—'}`;
+
+    function pinLayer() {
+      const screen = active(); if (!screen) return null;
+      let layer = screen.querySelector(':scope > .mk-pin-layer');
+      if (!layer) {
+        layer = document.createElement('div');
+        layer.className = 'mk-pin-layer';
+        layer.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:40';
+        if (getComputedStyle(screen).position === 'static') screen.style.position = 'relative';
+        screen.appendChild(layer);
+      }
+      return layer;
+    }
+    function renderPins() {
+      const screen = active(); if (!screen) return;
+      const layer = pinLayer(); layer.innerHTML = '';
+      const missingIds = [];
+      pins.filter(p => p.screen === screen.id).forEach((p, i) => {
+        const el = p.component ? resolveComponent(p.component, screen) : null;
+        const host = el || screen;
+        const sr = screen.getBoundingClientRect(), hr = host.getBoundingClientRect();
+        const hidden = Boolean(el) && (hr.width === 0 || hr.height === 0);
+        const missing = Boolean(p.component) && (!el || hidden);
+        if (missing) missingIds.push(p.id);
+        const x = el && !hidden ? (hr.left + hr.width / 2 - sr.left) / sr.width * 100 : (p.x ?? 50);
+        const y = el && !hidden ? (hr.top + hr.height / 2 - sr.top) / sr.height * 100 : (p.y ?? 50);
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'mk-pin' + (p.done ? ' done' : '') + (missing ? ' missing' : '');
+        b.style.left = x + '%'; b.style.top = y + '%';
+        b.textContent = i + 1;
+        b.title = missing ? `Comment ${i + 1} — Can't find this component` : `Comment ${i + 1}${p.component ? ' on ' + chip(p.component) : ''}`;
+        b.setAttribute('aria-label', b.title);
+        b.onclick = e => { e.stopPropagation(); parent.postMessage({ type: 'comment-focus', id: p.id }, '*'); };
+        layer.appendChild(b);
+      });
+      // The shell cannot read this frame's DOM (file:// iframes are cross-origin), so the
+      // authoritative missing list comes from here, where the rendered elements are.
+      parent.postMessage({ type: 'pins-missing', ids: missingIds }, '*');
+    }
+    document.addEventListener('mousemove', e => {
+      if (!commentMode) return;
+      const screen = active(); if (!screen) return;
+      screen.querySelectorAll('.mk-comp-hover').forEach(el => el.classList.remove('mk-comp-hover'));
+      const t = e.target;
+      if (t && t !== screen && !t.closest('.mk-pin')) t.classList.add('mk-comp-hover');
+    }, true);
+    document.addEventListener('click', e => {
+      if (!commentMode) return;
+      const screen = active(); if (!screen) return;
+      if (e.target.closest('.mk-pin')) return;
+      e.preventDefault(); e.stopPropagation();
+      const sr = screen.getBoundingClientRect();
+      const comp = componentOf(e.target, screen);
+      screen.querySelectorAll('.mk-comp-hover').forEach(el => el.classList.remove('mk-comp-hover'));
+      parent.postMessage({
+        type: 'comment-add', screen: screen.id, component: comp,
+        x: +(((e.clientX - sr.left) / sr.width) * 100).toFixed(1),
+        y: +(((e.clientY - sr.top) / sr.height) * 100).toFixed(1),
+      }, '*');
+    }, true);
+    window.addEventListener('message', e => {
+      const d = e.data || {};
+      if (d.type === 'comment-mode') {
+        commentMode = Boolean(d.value);
+        document.body.classList.toggle('is-commenting', commentMode);
+        if (!commentMode) clearPick();
+      }
+      if (d.type === 'pins') { pins = d.list || []; renderPins(); renderPick(); }
+      if (d.type === 'pick-move') movePick(d.dir || 1);
+      if (d.type === 'pick-enter' && pickEl) commentOn(pickEl);
+    });
+    const _showScreen = window.showScreen;
+    window.showScreen = function (id) { _showScreen(id); clearPick(); requestAnimationFrame(renderPins); };
+    window.addEventListener('resize', () => renderPins());
+    // A component can become hidden without any click (a state variant, a style edit): re-evaluate
+    // pins after class/style changes so the shell's missing counter follows the page.
+    let pinRaf = 0;
+    const schedulePins = () => { if (pinRaf) return; pinRaf = requestAnimationFrame(() => { pinRaf = 0; renderPins(); }); };
+    new MutationObserver(list => {
+      if (list.some(m => !(m.target instanceof Element) || !m.target.closest('.mk-pin-layer'))) schedulePins();
+    }).observe(document.body, { attributes: true, attributeFilter: ['style', 'class', 'hidden'], subtree: true });
+
+    /* Keyboard pick: Tab walks the commentable components and Enter attaches a comment,
+       matching the hint in the shell. */
+    let pickEl = null;
+    function pickable() {
+      const screen = active(); if (!screen) return [];
+      return [...screen.querySelectorAll('*')].filter(el => {
+        if (el === screen || el.closest('.mk-pin') || el.matches('script,style,template')) return false;
+        const stable = [...el.classList].some(c => STABLE.test(c));
+        const data = [...el.attributes].some(a => a.name.startsWith('data-') && !a.name.startsWith('data-c') && a.name !== 'data-state');
+        if (!el.id && !stable && !data) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      });
+    }
+    function clearPick() {
+      if (!pickEl) return;
+      if (pickEl.hasAttribute('data-mk-tab')) {
+        const prev = pickEl.getAttribute('data-mk-tab');
+        if (prev === '') pickEl.removeAttribute('tabindex');
+        else pickEl.setAttribute('tabindex', prev);
+        pickEl.removeAttribute('data-mk-tab');
+      }
+      pickEl.classList.remove('mk-pick');
+      pickEl = null;
+    }
+    function setPick(el) {
+      if (pickEl === el) return;
+      clearPick();
+      pickEl = el;
+      if (!el.hasAttribute('data-mk-tab')) {
+        el.setAttribute('data-mk-tab', el.getAttribute('tabindex') ?? '');
+        el.setAttribute('tabindex', '-1');
+      }
+      el.classList.add('mk-pick');
+      el.focus({ preventScroll: true });
+      el.scrollIntoView({ block: 'center', inline: 'center' });
+      renderPick();
+    }
+    function movePick(dir) {
+      const list = pickable(); if (!list.length) return;
+      let i = list.indexOf(pickEl);
+      i = i < 0 ? (dir > 0 ? 0 : list.length - 1) : (i + dir + list.length) % list.length;
+      setPick(list[i]);
+    }
+    function renderPick() { if (pickEl && !pickEl.isConnected) clearPick(); }
+    function commentOn(el) {
+      const screen = active(); if (!screen) return;
+      const sr = screen.getBoundingClientRect(), er = el.getBoundingClientRect();
+      parent.postMessage({
+        type: 'comment-add', screen: screen.id, component: componentOf(el, screen),
+        x: +(((er.left + er.width / 2) - sr.left) / sr.width * 100).toFixed(1),
+        y: +(((er.top + er.height / 2) - sr.top) / sr.height * 100).toFixed(1),
+      }, '*');
+    }
+
+    /* ---------- Keyboard & ARIA behavior (WAI-ARIA authoring patterns) ---------- */
+    const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+    const visible = el => !!(el && el.offsetParent !== null);
+    // Tabs: roving tabindex, selection follows focus
+    function selectTab(tab, focus) {
+      const list = tab.closest('[role="tablist"]'); if (!list) return;
+      list.querySelectorAll('[role="tab"]').forEach(t => {
+        const on = t === tab;
+        t.setAttribute('aria-selected', String(on)); t.tabIndex = on ? 0 : -1;
+        const panel = t.getAttribute('aria-controls') && document.getElementById(t.getAttribute('aria-controls'));
+        if (panel) panel.hidden = !on;
+      });
+      if (focus) tab.focus();
+    }
+    // Runs after the gallery renders (see bottom) so every tablist / menu on the page is initialised
+    function initWidgets() {
+      document.querySelectorAll('[role="tablist"]').forEach(list => {
+        const sel = list.querySelector('[role="tab"][aria-selected="true"]') || list.querySelector('[role="tab"]');
+        if (sel) selectTab(sel, false);
+      });
+      document.querySelectorAll('[aria-haspopup="menu"][aria-controls]').forEach(b => { b.setAttribute('aria-expanded', 'false'); const m = menuOf(b); if (m) m.hidden = true; });
+    }
+    // Dialogs: openDialog / closeDialog on a .mk-scrim (or any element) holding [role=dialog]
+    const dialogStack = [];
+    window.openDialog = function (id) {
+      const scrim = document.getElementById(id); if (!scrim) return;
+      dialogStack.push({ scrim, opener: document.activeElement });
+      scrim.classList.remove('hidden'); scrim.hidden = false;
+      const dlg = scrim.matches('[role="dialog"]') ? scrim : scrim.querySelector('[role="dialog"]') || scrim;
+      const target = dlg.querySelector('[autofocus]') || [...dlg.querySelectorAll(FOCUSABLE)].find(visible);
+      (target || dlg).focus();
+    };
+    window.closeDialog = function (id) {
+      const i = id ? dialogStack.findIndex(d => d.scrim.id === id) : dialogStack.length - 1;
+      if (i < 0) { document.getElementById(id)?.classList.add('hidden'); return; } // shown statically, never opened
+      const [{ scrim, opener }] = dialogStack.splice(i, 1);
+      scrim.classList.add('hidden');
+      if (opener && document.contains(opener)) opener.focus();
+    };
+    // Menus: button[aria-haspopup=menu][aria-controls] + [role=menu] > [role=menuitem]
+    function menuOf(btn) { return document.getElementById(btn.getAttribute('aria-controls')); }
+    function openMenu(btn, last) {
+      const m = menuOf(btn); if (!m) return;
+      m.hidden = false; btn.setAttribute('aria-expanded', 'true');
+      const items = [...m.querySelectorAll('[role="menuitem"]')]; (last ? items[items.length - 1] : items[0])?.focus();
+    }
+    function closeMenu(btn, refocus) {
+      const m = menuOf(btn); if (!m) return;
+      m.hidden = true; btn.setAttribute('aria-expanded', 'false'); if (refocus) btn.focus();
+    }
+    document.addEventListener('click', e => {
+      const t = e.target;
+      const tab = t.closest('[role="tab"]'); if (tab) selectTab(tab, false);
+      const sw = t.closest('[role="switch"]'); if (sw && !sw.disabled) sw.setAttribute('aria-checked', String(sw.getAttribute('aria-checked') !== 'true'));
+      const chip = t.closest('.mk-chip[aria-pressed]');
+      if (chip) {
+        const group = chip.closest('[data-select="single"]');
+        if (group) group.querySelectorAll('.mk-chip[aria-pressed]').forEach(c => c.setAttribute('aria-pressed', String(c === chip)));
+        else chip.setAttribute('aria-pressed', String(chip.getAttribute('aria-pressed') !== 'true'));
+      }
+      const mb = t.closest('[aria-haspopup="menu"][aria-controls]');
+      document.querySelectorAll('[aria-haspopup="menu"][aria-expanded="true"]').forEach(b => { if (b !== mb) closeMenu(b, false); });
+      if (mb) mb.getAttribute('aria-expanded') === 'true' ? closeMenu(mb, false) : openMenu(mb, false);
+      else if (t.closest('[role="menuitem"]')) { const m = t.closest('[role="menu"]'); const b = m && document.querySelector(`[aria-controls="${m.id}"]`); if (b) closeMenu(b, true); }
+    });
+    document.addEventListener('keydown', e => {
+      const t = e.target;
+      if (commentMode && (e.key === 'Tab' || (e.key === 'Enter' && pickEl))) {
+        e.preventDefault(); e.stopPropagation();
+        if (e.key === 'Tab') movePick(e.shiftKey ? -1 : 1); else commentOn(pickEl);
+        return;
+      }
+      // Tabs
+      const tab = t.closest?.('[role="tab"]');
+      if (tab) {
+        const tabs = [...tab.closest('[role="tablist"]').querySelectorAll('[role="tab"]')], i = tabs.indexOf(tab);
+        const next = { ArrowRight: tabs[(i + 1) % tabs.length], ArrowLeft: tabs[(i - 1 + tabs.length) % tabs.length], Home: tabs[0], End: tabs[tabs.length - 1] }[e.key];
+        if (next) { e.preventDefault(); selectTab(next, true); return; }
+      }
+      // Menu button
+      const mb = t.closest?.('[aria-haspopup="menu"][aria-controls]');
+      if (mb && ['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(e.key)) { e.preventDefault(); openMenu(mb, e.key === 'ArrowUp'); return; }
+      const item = t.closest?.('[role="menuitem"]');
+      if (item) {
+        const m = item.closest('[role="menu"]'), items = [...m.querySelectorAll('[role="menuitem"]')], i = items.indexOf(item);
+        const next = { ArrowDown: items[(i + 1) % items.length], ArrowUp: items[(i - 1 + items.length) % items.length], Home: items[0], End: items[items.length - 1] }[e.key];
+        if (next) { e.preventDefault(); next.focus(); return; }
+        const b = document.querySelector(`[aria-controls="${m.id}"]`);
+        if (e.key === 'Escape' && b) { e.preventDefault(); closeMenu(b, true); return; }
+        if (e.key === 'Tab' && b) closeMenu(b, false);
+      }
+      // Dialog: Esc closes, Tab stays inside
+      const top = dialogStack[dialogStack.length - 1];
+      if (top && !top.scrim.classList.contains('hidden')) {
+        if (e.key === 'Escape') { e.preventDefault(); closeDialog(top.scrim.id); return; }
+        if (e.key === 'Tab') {
+          const f = [...top.scrim.querySelectorAll(FOCUSABLE)].filter(visible); if (!f.length) return;
+          const first = f[0], last = f[f.length - 1];
+          if (e.shiftKey && (document.activeElement === first || !top.scrim.contains(document.activeElement))) { e.preventDefault(); last.focus(); }
+          else if (!e.shiftKey && (document.activeElement === last || !top.scrim.contains(document.activeElement))) { e.preventDefault(); first.focus(); }
+        }
+      }
+    });
+
+
+    // Design-system swatches with contrast vs white / dark text
+    (function renderSwatches() {
+      const wrap = document.getElementById('swatches'); if (!wrap) return;
+      const lum = h => { const c=[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)/255).map(x=>x<=0.03928?x/12.92:((x+0.055)/1.055)**2.4); return 0.2126*c[0]+0.7152*c[1]+0.0722*c[2]; };
+      const ratio = (a,b) => { const [x,y]=[lum(a),lum(b)].sort((m,n)=>n-m); return (x+0.05)/(y+0.05); };
+      Object.entries(tokens).forEach(([name, scale]) => {
+        const row = document.createElement('div');
+        row.innerHTML = `<p class="font-medium mb-2">${name}</p><div class="flex flex-wrap gap-2"></div>`;
+        Object.entries(scale).forEach(([k, hex]) => {
+          const w = ratio(hex,'#ffffff'), d = ratio(hex,'#0f172a');
+          const c = document.createElement('div');
+          c.className = 'w-28 rounded-md p-2 text-xs';
+          c.style.background = hex; c.style.color = w >= d ? '#ffffff' : '#0f172a';
+          c.innerHTML = `<div class="font-semibold">${name}-${k}</div><div>${hex}</div><div>on white ${w.toFixed(1)} · on dark ${d.toFixed(1)}</div>`;
+          row.querySelector('div').appendChild(c);
+        });
+        wrap.appendChild(row);
+      });
     })();
+    // Icon map preview
+    (function renderIcons() {
+      const grid = document.getElementById('icon-grid'); if (!grid) return;
+      const prefixes = [...new Set(Object.values(icons).map(n => n.split(':')[0]))];
+      document.getElementById('icon-set').textContent = '· ' + prefixes.join(', ') + (prefixes.length > 1 ? ' ⚠ mixed icon sets' : '');
+      grid.innerHTML = Object.entries(icons).map(([k, n]) =>
+        `<div class="border border-neutral-200 rounded-md p-3 text-center"><iconify-icon icon="${n}" width="24" class="text-neutral-700"></iconify-icon>
+         <div class="text-xs mt-1 font-medium">${k}</div><div class="text-[11px] text-neutral-500 break-all">${n}</div></div>`).join('');
+    })();
+    renderComponentGallery();
     initWidgets();
     showScreen(firstId());
   } else {
@@ -607,7 +698,7 @@
       $('n-hint').querySelector('p:last-child').textContent = hint;
     }
     function sync(id) {
-      current = id; sel.value = id; renderNotes(id); setViewport(null, false); renderComments();
+      current = id; missingIds = new Set(); sel.value = id; renderNotes(id); setViewport(null, false); renderComments();
       if (location.hash !== '#' + id) history.replaceState(null, '', '#' + id);
     }
     window.showScreen = function (id) { if (!byId(id)) return; sync(id); frame.contentWindow?.postMessage({ type: 'go', id }, '*'); postPins(); };
@@ -631,27 +722,32 @@
       const mon = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getMonth()];
       return `${d.getDate()} ${mon} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
     };
-    function missingIn(items) {
-      const scr = byId(current); if (!scr) return 0;
-      const host = document.createElement('div'); host.innerHTML = scr.innerHTML;
-      return items.filter(c => c.component && !findComponent(c.component, host)).length;
-    }
+    // Missing is decided by the frame, which sees the rendered elements (the shell cannot read a
+    // file:// iframe's DOM). These ids arrive in a 'pins-missing' message.
+    let missingIds = new Set();
     function findComponent(comp, root) {
-      if (comp.id) { const el = root.querySelector('#' + CSS.escape(comp.id)); if (el) return el; }
-      const labelMatches = el => (el.getAttribute('aria-label') || el.innerText || '').replace(/\s+/g, ' ').trim().startsWith((comp.label || '').slice(0, 24));
+      if (!comp || !root) return null;
+      const labelMatches = el => {
+        const label = (comp.label || '').trim();
+        if (!label) return false;
+        return (el.getAttribute('aria-label') || el.innerText || '').replace(/\s+/g, ' ').trim().startsWith(label.slice(0, 24));
+      };
+      if (comp.id) return root.querySelector('#' + CSS.escape(comp.id)) || null;
       const entries = Object.entries(comp.data || {});
       if (entries.length) {
         const hit = [...root.querySelectorAll(comp.tag || '*')].filter(el => entries.every(([k, v]) => el.getAttribute(k) === v));
         if (hit.length === 1) return hit[0];
-        const named = hit.find(labelMatches);
-        if (named) return named;
+        const named = hit.filter(labelMatches);
+        return named.length === 1 ? named[0] : null;
       }
       if (comp.classes && comp.classes.length) {
         const list = [...root.querySelectorAll((comp.tag || '*') + '.' + comp.classes.map(c => CSS.escape(c)).join('.'))];
-        if (list.length === 1) return list[0];
-        if (list.length > 1) { const named = list.find(labelMatches); if (named) return named; }
+        const named = list.filter(labelMatches);
+        if (named.length === 1) return named[0];
+        if (list.length === 1 && !(comp.label || '').trim()) return list[0];
+        return null;
       }
-      if (comp.selector) { try { return root.querySelector(comp.selector); } catch {} }
+      if (comp.selector) { try { return root.querySelector(comp.selector) || null; } catch { return null; } }
       return null;
     }
     function renderComments() {
@@ -659,13 +755,13 @@
       const list = all.filter(c => mcFilter === 'all' ? true : mcFilter === 'done' ? c.done : !c.done);
       const open = all.filter(c => !c.done).length;
       $('c-count-line').textContent = `${all.length} comment${all.length === 1 ? '' : 's'} · ${open} open`;
-      const miss = missingIn(all);
+      const miss = all.filter(c => missingIds.has(c.id)).length;
       $('c-missing').classList.toggle('hidden', miss === 0);
       $('c-missing').textContent = miss === 1 ? '1 comment cannot find its component' : `${miss} comments cannot find their components`;
       const warn = $('c-warning');
       if (warn) { warn.classList.toggle('hidden', miss === 0); warn.textContent = miss === 1 ? '⚠ 1 comment cannot find its component' : `⚠ ${miss} comments cannot find their components`; }
       $('c-list').innerHTML = list.length ? list.map((c, i) => {
-        const missing = c.component && !findComponent(c.component, (() => { const h = document.createElement('div'); h.innerHTML = byId(current)?.innerHTML || ''; return h; })());
+        const missing = c.component && missingIds.has(c.id);
         const comp = c.component;
         return `<div class="c-card${missing ? ' lost' : ''}" data-mcid="${c.id}">
           <div class="c-top"><span class="c-pin-no">${i + 1}</span><span class="c-tag ${c.type.toLowerCase()}">${escHtml(c.type)}</span>
@@ -746,7 +842,14 @@
       $('c-mode').setAttribute('aria-pressed', String(commentMode));
       $('c-hint').classList.toggle('hidden', !commentMode);
       frame.contentWindow?.postMessage({ type: 'comment-mode', value: commentMode }, '*');
+      // Move the keyboard into the screen so Tab reaches components, not the toolbar.
+      if (commentMode) frame.focus();
     };
+    // Tab/Enter pressed while the toolbar still has focus go to the frame's pick handler.
+    document.addEventListener('keydown', e => {
+      if (!commentMode || e.target.closest('select,input,textarea,#c-panel')) return;
+      if (e.key === 'Tab') { e.preventDefault(); frame.contentWindow?.postMessage({ type: 'pick-move', dir: e.shiftKey ? -1 : 1 }, '*'); }
+    });
     $('c-export').onclick = () => { $('c-export-text').value = exportComments(); $('c-export-dialog').showModal(); };
     $('c-close-export').onclick = () => $('c-export-dialog').close();
     $('c-copy').onclick = async () => {
@@ -767,6 +870,11 @@
       if (d.type === 'screen' && d.id !== current && byId(d.id)) { sync(d.id); postPins(); }
       if (d.type === 'comment-add') addComment(d);
       if (d.type === 'comment-focus') document.querySelector(`[data-mcid="${d.id}"] textarea`)?.focus();
+      if (d.type === 'pins-missing') {
+        const next = new Set(d.ids || []);
+        const changed = next.size !== missingIds.size || [...next].some(id => !missingIds.has(id));
+        if (changed) { missingIds = next; renderComments(); }
+      }
     });
     frame.addEventListener('load', () => {
       frame.contentWindow.postMessage({ type: 'state', value: $('state-select').value }, '*');
@@ -812,6 +920,7 @@
       if (e.key === 'Escape' && commentMode) $('c-mode').click();
     });
 
+    renderComponentGallery();
     const start = firstId();
     sync(start);
     saveComments();

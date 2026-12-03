@@ -9,8 +9,16 @@
 - A component that is gone reads **Can't find this component** with *it may have been renamed or removed. The comment is kept.*, and the list says **1 comment cannot find its component** — never a silent drop.
 - Keyboard: Tab reaches every pin and control, Enter opens a pin's comment, Esc leaves comment mode; pins and chips keep 4.5:1 contrast.
 
+### Fixed
+- A hidden component (`display:none`, zero-size box) is now counted in the panel (`1 comment cannot find its component`) and the canvas warning — previously only its pin changed, so the counters stayed at 0. Works in both engines; the mock computes missing from the rendered iframe and follows style/state changes.
+- A removed component that had an `id` or `data-*` is reported missing instead of silently re-attaching to a leftover element with the same class; class-only matches must still be unique (or carry a matching label).
+- Components the engine builds at runtime (the component gallery, e.g. `#g-nt`) resolve correctly and no longer read as `Can't find this component` in the panel or the export.
+- **Tab/Enter pick is implemented**, matching the hint: Tab walks components, Enter attaches a comment to the focused one (wireframe and mock, 375 included).
+- At 375 the page no longer scrolls sideways (wireframe 670px, mock 1040px → 375px): thumbnails clip in their card, the mock stage fits the frame, and the device/panel keeps its own scroll.
+
 ### Tests
 - Browser tests cover add / edit / delete / Done, a layout change that keeps the comment attached, a removed component, export, legacy coordinates, and the pin staying on its component at 375 for both engines.
+- QA DK31-01…05: hidden-component counters and canvas warnings, removed class-only components, runtime gallery components (panel and export), Tab/Enter pick, and no horizontal page scroll at 375 for the overview, single screen and mock shell.
 
 ## 3.0.0 — 2026-11-25
 

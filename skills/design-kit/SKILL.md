@@ -131,7 +131,7 @@ Build both files in the same pass — for each inventory screen, write the wiref
 - `data-notes` explains each `.anno` marker (shown in the sidebar); a marker on an element that exists only at one width gets `data-device="desktop"` or `"mobile"`; reviewer instructions go in `data-hint`, never inside the screen. Markers must be visible at desktop width.
 - `data-state` variants (empty / loading / error) on data screens. Realistic sample data in the deliverable language (English by default; for localized apps show the app's real locales — names, codes, THB with separators, dd/MM/yyyy); hard cases visible (long names, many rows, a validation error).
 - Check responsive screens with the Mobile toggle; check every theme with the Theme dropdown.
-- The engines already provide: device filter, overview grid, zoom/pan, 💬 pinned comments (wireframes), device preview, state switcher, **theme picker** (mock toolbar — Default / Dark / presets from §2.9, remembered per browser), notes sidebar, feedback export.
+- The engines already provide: device filter, overview grid, zoom/pan, 💬 pinned comments (wireframes), device preview, state switcher, **theme picker** (mock toolbar — Default / Dark / presets from §2.9, remembered per browser), notes sidebar, feedback export. In comment mode, **Tab** walks the components and **Enter** attaches a comment to the focused one; the same on 375 and in the mock. Both engines keep the page itself free of horizontal scroll at 375.
 
 ### 8. Write the UX spec (`ux-spec.md`)
 
@@ -179,7 +179,7 @@ Component: wf-input · Email · #login-email
 
 **Use the component, not the coordinate.** A comment line carries `component <classes> · <label>` (and the section line lists every component on that screen). Find that component in the current markup by its id, its `data-*` attributes, or its `wf-*`/`mk-*` classes plus label — the class and label survive a layout change, the `position (x%, y%)` does not. Apply the change to every instance the comment names, and check the same component on the 375 frame and the matching `:mock` screen; pins are attached to the element, so a pin at a card corner in the export means the comment was on the card, not the card's contents.
 
-**When a component is gone**, the item reads `Can't find this component · it may have been renamed or removed. The comment is kept.` Look for the same label under a new class or on a parent/child before reporting it back; never silently drop the item, and never invent a replacement component the comment did not name. Legacy coordinate-only items (no `component`) are still valid feedback: use `near "…"` and the position to find the spot, and keep their wording.
+**When a component is gone**, the item reads `Can't find this component · it may have been renamed or removed. The comment is kept.` An `id` or `data-*` value that no longer exists means gone — do not re-attach it to whatever element is left with a similar class. A component that still exists but is hidden (`display:none`, empty box) also counts as gone until it is shown again. Look for the same label under a new class or on a parent/child before reporting it back; never silently drop the item, and never invent a replacement component the comment did not name. Legacy coordinate-only items (no `component`) are still valid feedback: use `near "…"` and the position to find the spot, and keep their wording.
 
 Exports made by older, Thai-language engines use the same shape with `**แก้ไข**` (Fix), `**เพิ่ม**` (Add), `**ลบออก**` (Remove), `**คำถาม**` (Question) — treat them identically.
 

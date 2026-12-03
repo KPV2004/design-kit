@@ -327,42 +327,55 @@
       };
     }
 
-    /** Finds the element a saved comment points at, or null when the design no longer has it. */
+    /**
+     * Finds the element a saved comment points at, or null when the design no longer has it.
+     * An id or a data-* attribute was captured because it identified one element: when it is gone
+     * we report missing instead of falling back to a class that happens to be left over. Classes
+     * alone must still name exactly one element (or one label) to count.
+     */
     function resolveComponent(comp, frame) {
       if (!comp || !frame) return null;
-      if (comp.id) {
-        const byId = frame.querySelector('#' + CSS.escape(comp.id));
-        if (byId) return byId;
-      }
-      const labelMatches = el => (el.getAttribute('aria-label') || el.innerText || '').replace(/\s+/g, ' ').trim().startsWith((comp.label || '').slice(0, 24));
+      const labelMatches = el => {
+        const label = (comp.label || '').trim();
+        if (!label) return false;
+        return (el.getAttribute('aria-label') || el.innerText || '').replace(/\s+/g, ' ').trim().startsWith(label.slice(0, 24));
+      };
+      if (comp.id) return frame.querySelector('#' + CSS.escape(comp.id)) || null;
       const entries = Object.entries(comp.data || {});
       if (entries.length) {
         const candidates = [...frame.querySelectorAll(comp.tag || '*')].filter(el =>
           entries.every(([name, value]) => el.getAttribute(name) === value));
         if (candidates.length === 1) return candidates[0];
-        const named = candidates.find(labelMatches);
-        if (named) return named;
+        const named = candidates.filter(labelMatches);
+        return named.length === 1 ? named[0] : null;
       }
       if (comp.classes && comp.classes.length) {
         const sel = (comp.tag || '*') + '.' + comp.classes.map(c => CSS.escape(c)).join('.');
         const byClass = [...frame.querySelectorAll(sel)];
-        if (byClass.length === 1) return byClass[0];
-        if (byClass.length > 1) {
-          // Several matches: only a label that still names the component is good enough; otherwise
-          // fall through to the selector, and report missing rather than pin the wrong element.
-          const named = byClass.find(labelMatches);
-          if (named) return named;
-        } else {
-          return byClass[0];
-        }
+        const named = byClass.filter(labelMatches);
+        if (named.length === 1) return named[0];
+        // One unnamed component with this class may still be the one the comment meant.
+        if (byClass.length === 1 && !(comp.label || '').trim()) return byClass[0];
+        return null;
       }
       if (comp.selector) {
-        try {
-          const byPath = frame.querySelector(comp.selector);
-          if (byPath) return byPath;
-        } catch {}
+        try { return frame.querySelector(comp.selector) || null; } catch { return null; }
       }
       return null;
+    }
+
+    /**
+     * A comment is missing when its component is gone, or still in the markup but not rendered
+     * (display:none, a collapsed parent, a zero-size box). An element inside a frame that the
+     * device filter has hidden is not missing — the whole frame is just not on screen.
+     */
+    function componentMissing(c, frame) {
+      if (!c.component || !frame) return false;
+      const el = resolveComponent(c.component, frame);
+      if (!el) return true;
+      if (frame.offsetParent === null) return false;
+      const r = el.getBoundingClientRect();
+      return r.width === 0 || r.height === 0;
     }
 
     const componentText = comp => comp
@@ -406,7 +419,7 @@
     function commentHTML(c, n) {
       const where = c.frame ? `${c.frame} · near "${c.near || '-'}"` : 'Whole page';
       const frame = c.frameIndex != null ? framesInStage()[c.frameIndex] : null;
-      const missing = Boolean(c.component) && !resolveComponent(c.component, frame);
+      const missing = componentMissing(c, frame);
       const chip = c.component ? componentChip(c.component) : '';
       return `<div class="c-item border rounded p-2 space-y-1 ${c.id === selCid ? 'sel' : ''} ${missing ? 'lost' : ''}" data-cid="${c.id}">
         <div class="flex items-center gap-2 text-xs"><span class="pin-tag ${c.done ? 'done' : ''}">${n}</span>
@@ -445,7 +458,7 @@
       const openN = all.filter(c => !c.done).length;
       const count = $('s-count');
       if (count) count.textContent = `${all.length} comment${all.length === 1 ? '' : 's'} · ${openN} open`;
-      const missingN = current ? all.filter(c => c.component && !resolveComponent(c.component, framesInStage()[c.frameIndex])).length : 0;
+      const missingN = current ? all.filter(c => componentMissing(c, framesInStage()[c.frameIndex])).length : 0;
       const missEl = $('s-missing');
       if (missEl) {
         missEl.classList.toggle('hidden', missingN === 0);
@@ -529,11 +542,71 @@
       });
       document.querySelectorAll('#sg-inner .' + HOVERCLASS).forEach(el => el.classList.remove(HOVERCLASS));
     }, true);
+    /* Keyboard pick: what the hint promises. Tab walks the commentable components and Enter
+       attaches a comment to the focused one, so the feature is not click-only. */
+    let pickEl = null;
+    function pickable() {
+      const out = [];
+      framesInStage().forEach(frame => {
+        if (frame.offsetParent === null) return;
+        frame.querySelectorAll('*').forEach(el => {
+          if (el === frame || el.closest('.pin') || el.matches('template,script,style')) return;
+          const stable = [...el.classList].some(c => STABLE.test(c));
+          const data = [...el.attributes].some(a => a.name.startsWith('data-') && !a.name.startsWith('data-c') && a.name !== 'data-frame');
+          if (!el.id && !stable && !data) return;
+          const r = el.getBoundingClientRect();
+          if (r.width === 0 || r.height === 0) return;
+          out.push(el);
+        });
+      });
+      return out;
+    }
+    function clearPick() {
+      if (!pickEl) return;
+      if (pickEl.hasAttribute('data-wf-tab')) {
+        const prev = pickEl.getAttribute('data-wf-tab');
+        if (prev === '') pickEl.removeAttribute('tabindex');
+        else pickEl.setAttribute('tabindex', prev);
+        pickEl.removeAttribute('data-wf-tab');
+      }
+      pickEl.classList.remove('pick');
+      pickEl = null;
+    }
+    function setPick(el) {
+      if (pickEl === el) return;
+      clearPick();
+      pickEl = el;
+      if (!el.hasAttribute('data-wf-tab')) {
+        el.setAttribute('data-wf-tab', el.getAttribute('tabindex') ?? '');
+        el.setAttribute('tabindex', '-1');
+      }
+      el.classList.add('pick');
+      el.focus({ preventScroll: true });
+      el.scrollIntoView({ block: 'center', inline: 'center' });
+    }
+    function movePick(dir) {
+      const list = pickable(); if (!list.length) return;
+      let i = list.indexOf(pickEl);
+      i = i < 0 ? (dir > 0 ? 0 : list.length - 1) : (i + dir + list.length) % list.length;
+      setPick(list[i]);
+    }
+    function commentOn(el, frame) {
+      const r = frame.getBoundingClientRect(), er = el.getBoundingClientRect();
+      newComment({
+        frame: deviceOf(frame),
+        frameIndex: framesInStage().indexOf(frame),
+        x: +(((er.left + er.width / 2) - r.left) / r.width * 100).toFixed(1),
+        y: +(((er.top + er.height / 2) - r.top) / r.height * 100).toFixed(1),
+        near: nearText(el),
+        component: componentOf(el, frame),
+      });
+    }
     function toggleCommentMode() {
       commentMode = !commentMode;
       $('c-mode').setAttribute('aria-pressed', String(commentMode));
       document.body.classList.toggle('commenting', commentMode);
       $('c-hint').classList.toggle('hidden', !commentMode);
+      if (!commentMode) clearPick();
       if (commentMode && !current) showScreen(ids[0]);
     }
 
@@ -625,6 +698,7 @@
     function showScreen(id) {
       const t = tplById(id); if (!t) return;
       const changed = current !== id;
+      clearPick();
       current = id; currentDiagram = null; sel.value = id;
       $('sg-inner').innerHTML = ''; $('sg-inner').appendChild(t.content.cloneNode(true)); markEmptyStage();
       const titleEl = $('s-title'); if (titleEl) titleEl.textContent = t.dataset.title;
@@ -716,6 +790,12 @@
     $('anno-toggle').onchange = e => document.body.classList.toggle('hide-anno', !e.target.checked);
     document.addEventListener('keydown', e => {
       if (e.target.closest('input,textarea,select,dialog')) return;
+      if (commentMode && (e.key === 'Tab' || (e.key === 'Enter' && pickEl))) {
+        e.preventDefault();
+        if (e.key === 'Tab') movePick(e.shiftKey ? -1 : 1);
+        else { const frame = pickEl.closest(FRAMES); if (frame) commentOn(pickEl, frame); }
+        return;
+      }
       if (e.code === 'Space' && activeZoom()) { e.preventDefault(); document.body.classList.add('space-held'); return; }
       const k = e.key;
       if (k === 'ArrowRight') step(1); else if (k === 'ArrowLeft') step(-1);

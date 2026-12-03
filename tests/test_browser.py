@@ -87,10 +87,15 @@ def comment_checks(browser, kind, uri):
     pg.route('https://**', lambda route: route.abort())
     pg.on('pageerror', lambda e, pg=pg: fail(f'JS error on {pg.url}: {e}'))
     if kind == 'wireframe':
-        goto_ready(pg, f'{uri}/wireframes.html#po-list')
+        goto_ready(pg, f'{uri}/wireframes.html')
         pg.wait_for_timeout(1500)
-        if not pg.query_selector('#sg-inner .frame-desktop'):
-            pg.select_option('#screen-select', 'po-list'); pg.wait_for_timeout(500)
+        sid = pg.evaluate("""(() => {
+          const tpls=[...document.querySelectorAll('template[id]')];
+          for (const t of tpls) { const h=document.createElement('div'); h.appendChild(t.content.cloneNode(true));
+            if (h.querySelector('.frame-desktop .wf-btn')) return t.id; }
+          return tpls[0] && tpls[0].id;
+        })()""")
+        pg.select_option('#screen-select', sid); pg.wait_for_timeout(600)
         pg.click('#c-mode')
         pg.locator('#sg-inner .frame-desktop .wf-h1, #sg-inner .frame-desktop .wf-btn').first.click()
         pg.wait_for_timeout(300)
@@ -101,7 +106,7 @@ def comment_checks(browser, kind, uri):
         check('comment' in pg.inner_text('#s-count'), 'the comment count line is missing')
         pg.click('[data-act=export]'); pg.wait_for_timeout(200)
         md = pg.input_value('#export-text')
-        check('## [po-list]' in md, 'export lost the ## [id] heading')
+        check(f'## [{sid}]' in md, 'export lost the ## [id] heading')
         check('Component:' not in md.split('1.')[0], 'export still has a screen-level Component line')
         check('component ' in md, 'export names no component on the item')
         pg.keyboard.press('Escape')
@@ -123,9 +128,9 @@ def comment_checks(browser, kind, uri):
         check(pg.evaluate("JSON.parse(localStorage.getItem('wf-feedback:'+location.pathname)).length") == 0, 'delete did not remove the comment')
 
         # legacy x/y comment still renders and exports
-        pg.evaluate("""(() => { const k='wf-feedback:'+location.pathname; const a=JSON.parse(localStorage.getItem(k)||'[]');
-          a.push({id:'legacy1',key:'screen:po-list',frame:'desktop',frameIndex:0,x:40,y:30,near:'Legacy',type:'Fix',text:'old pin',done:false,at:new Date().toISOString()});
-          localStorage.setItem(k, JSON.stringify(a)); location.reload(); })()""")
+        pg.evaluate("""(sid) => { const k='wf-feedback:'+location.pathname; const a=JSON.parse(localStorage.getItem(k)||'[]');
+          a.push({id:'legacy1',key:'screen:'+sid,frame:'desktop',frameIndex:0,x:40,y:30,near:'Legacy',type:'Fix',text:'old pin',done:false,at:new Date().toISOString()});
+          localStorage.setItem(k, JSON.stringify(a)); location.reload(); }""", sid)
         pg.wait_for_timeout(1600)
         check(pg.query_selector('#sg-inner .pin') is not None, 'legacy x/y comment has no pin')
         pg.click('[data-act=export]'); pg.wait_for_timeout(200)
@@ -187,6 +192,128 @@ def comment_checks(browser, kind, uri):
 
 
 
+def regression_checks(browser, kind, uri):
+    """QA DK31-01…05: missing counters count hidden components, a removed component is not
+    re-attached to a leftover class match, runtime components resolve, Tab/Enter pick works,
+    and 375 has no horizontal page scroll."""
+    def check(cond, what):
+        if not cond:
+            fail(f'{kind} regression: {what}')
+
+    if kind == 'wireframe':
+        pg = browser.new_page(viewport={'width': 1440, 'height': 900})
+        pg.set_default_navigation_timeout(60000)
+        pg.route('https://**', lambda route: route.abort())
+        pg.on('pageerror', lambda e, pg=pg: fail(f'JS error on {pg.url}: {e}'))
+        goto_ready(pg, f'{uri}/wireframes.html'); pg.wait_for_timeout(1800)
+        sid = pg.evaluate("""(() => {
+          const tpls=[...document.querySelectorAll('template[id]')];
+          for (const t of tpls) { const h=document.createElement('div'); h.appendChild(t.content.cloneNode(true));
+            if (h.querySelector('.frame-desktop .wf-btn')) return t.id; }
+          return tpls[0] && tpls[0].id;
+        })()""")
+        pg.select_option('#screen-select', sid); pg.wait_for_timeout(500)
+
+        # DK31-01: a display:none component is counted, not only marked on its pin
+        pg.click('#c-mode')
+        pg.locator('#sg-inner .frame-desktop .wf-h1, #sg-inner .frame-desktop .wf-btn').first.click(); pg.wait_for_timeout(300)
+        pg.evaluate("document.querySelector('#sg-inner .frame-desktop .wf-h1').style.display='none'")
+        pg.click('[data-cf=all]'); pg.wait_for_timeout(300)
+        check(pg.is_visible('#s-missing') and pg.inner_text('#s-missing').startswith('1 comment'),
+              'a hidden component is not counted in the comments panel')
+        check(pg.is_visible('#sg-warn'), 'the canvas warning stays hidden while a component is missing')
+        pg.evaluate("(() => { const k='wf-feedback:'+location.pathname; localStorage.removeItem(k); })()")
+
+        # DK31-02: a removed button must not re-attach to the one leftover button with the same class
+        pg.evaluate("""(sid) => {
+          const k='wf-feedback:'+location.pathname;
+          localStorage.setItem(k, JSON.stringify([{id:'gone-class',key:'screen:'+sid,frame:'desktop',frameIndex:0,x:50,y:50,near:'Approve',
+            component:{tag:'button',id:null,classes:['wf-btn','primary'],data:{},label:'Approve',selector:'button.wf-btn.primary'},
+            type:'Fix',text:'x',done:false,at:new Date().toISOString()}]));
+          location.reload();
+        }""", sid)
+        pg.wait_for_timeout(1800)
+        pg.evaluate("""(() => { const frame=document.querySelector('#sg-inner .frame-desktop');
+          const btns=[...frame.querySelectorAll('button.wf-btn.primary')]; btns.slice(0,-1).forEach(b=>b.remove()); })()""")
+        pg.click('[data-cf=all]'); pg.wait_for_timeout(300)
+        check("Can't find this component" in (pg.get_attribute('#sg-inner .pin', 'title') or ''),
+              'a removed component is silently pinned to another button with the same class')
+        pg.evaluate("localStorage.removeItem('wf-feedback:'+location.pathname)")
+
+        # DK31-04: Tab walks components and Enter attaches the comment
+        pg.reload(wait_until='commit'); pg.wait_for_function("document.readyState !== 'loading'"); pg.wait_for_timeout(1600)
+        pg.click('#c-mode'); pg.keyboard.press('Tab'); pg.wait_for_timeout(200)
+        check(pg.evaluate("!!document.activeElement.closest('#sg-inner')"),
+              'Tab does not move focus to a component inside the screen')
+        pg.keyboard.press('Enter'); pg.wait_for_timeout(300)
+        stored = pg.evaluate("JSON.parse(localStorage.getItem('wf-feedback:'+location.pathname)||'[]')")
+        check(len(stored) == 1 and bool(stored[0].get('component')), 'Enter on a picked component adds no comment')
+
+        # DK31-05: 375 must not scroll the page sideways
+        pg.set_viewport_size({'width': 375, 'height': 812}); pg.wait_for_timeout(400)
+        check(pg.evaluate("document.documentElement.scrollWidth") <= 375, 'the single-screen view scrolls sideways at 375')
+        pg.goto(f'{uri}/wireframes.html', wait_until='commit'); pg.wait_for_function("document.readyState !== 'loading'")
+        pg.wait_for_timeout(1600)
+        check(pg.evaluate("document.documentElement.scrollWidth") <= 375, 'the overview scrolls sideways at 375')
+        pg.close()
+    else:
+        pg = browser.new_page(viewport={'width': 1440, 'height': 900})
+        pg.set_default_navigation_timeout(60000)
+        pg.route('https://**', lambda route: route.abort())
+        pg.on('pageerror', lambda e, pg=pg: fail(f'JS error on {pg.url}: {e}'))
+        goto_ready(pg, f'{uri}/mock.html'); pg.wait_for_timeout(2200)
+        msid = pg.evaluate("""(() => {
+          for (const sc of document.querySelectorAll('#screens > .screen')) {
+            if (sc.id.endsWith(':mock') && !sc.id.startsWith('design-system') && sc.querySelector('.mk-btn')) return sc.id;
+          }
+          const o=[...document.querySelectorAll('#screen-select option')].find(o => !o.value.startsWith('design-system'));
+          return o && o.value;
+        })()""")
+
+        # DK31-03: the gallery is built at runtime — it still resolves, and its card is not lost
+        pg.select_option('#screen-select', 'design-system:mock'); pg.wait_for_timeout(700)
+        pg.click('#c-mode'); pg.wait_for_timeout(200)
+        pg.frame_locator('#frame').locator('#component-gallery #g-nt').click(); pg.wait_for_timeout(700)
+        stored = pg.evaluate("JSON.parse(localStorage.getItem('mk-feedback:'+location.pathname)||'[]')")
+        check(bool(stored and stored[0].get('component', {}).get('id') == 'g-nt'), 'the gallery comment has no component identity')
+        check(not pg.is_visible('#c-missing'), 'the runtime gallery component is reported missing')
+        check('lost' not in (pg.get_attribute('#c-list .c-card', 'class') or ''), 'the gallery comment card is flagged lost')
+        pg.click('#c-export'); pg.wait_for_timeout(200)
+        check("(Can't find this component)" not in pg.input_value('#c-export-text'),
+              'export flags a runtime gallery component as missing')
+        pg.click('#c-close-export')
+
+        # DK31-01 (mock): hiding a commented component updates the panel counter and the warning
+        pg.evaluate("localStorage.removeItem('mk-feedback:'+location.pathname)")
+        pg.reload(wait_until='commit'); pg.wait_for_function("document.readyState !== 'loading'"); pg.wait_for_timeout(2200)
+        pg.select_option('#screen-select', msid); pg.wait_for_timeout(600)
+        pg.click('#c-mode'); pg.wait_for_timeout(200)
+        frame = [f for f in pg.frames if f != pg.main_frame][0]
+        frame.locator('.screen.active .mk-btn').first.click(); pg.wait_for_timeout(500)
+        frame.evaluate("document.querySelector('.screen.active .mk-btn').style.display='none'")
+        pg.wait_for_timeout(700)
+        check(pg.is_visible('#c-missing') and pg.inner_text('#c-missing').startswith('1 comment'),
+              'a hidden mock component is not counted in the comments panel')
+        check(pg.is_visible('#c-warning'), 'the mock canvas warning stays hidden while a component is missing')
+
+        # DK31-04 (mock): Tab then Enter
+        pg.evaluate("localStorage.removeItem('mk-feedback:'+location.pathname)")
+        pg.reload(wait_until='commit'); pg.wait_for_function("document.readyState !== 'loading'"); pg.wait_for_timeout(2200)
+        pg.click('#c-mode'); pg.wait_for_timeout(200); pg.keyboard.press('Tab'); pg.wait_for_timeout(300)
+        frame = [f for f in pg.frames if f != pg.main_frame][0]
+        check(frame.evaluate("!!document.activeElement.closest('.screen.active') && document.activeElement !== document.body"),
+              'Tab does not move focus to a mock component')
+        pg.keyboard.press('Enter'); pg.wait_for_timeout(500)
+        stored = pg.evaluate("JSON.parse(localStorage.getItem('mk-feedback:'+location.pathname)||'[]')")
+        check(len(stored) == 1 and bool(stored[0].get('component')), 'Enter on a picked mock component adds no comment')
+
+        # DK31-05: 375 must not scroll the page sideways
+        pg.set_viewport_size({'width': 375, 'height': 812}); pg.wait_for_timeout(500)
+        check(pg.evaluate("document.documentElement.scrollWidth") <= 375, 'the mock shell scrolls sideways at 375')
+        pg.close()
+
+
+
 def goto_ready(pg, url):
     """file:// pages finish before Playwright attaches its load listener when resources are blocked;
     commit + a readyState wait is stable and still waits for the engine script to run."""
@@ -218,6 +345,7 @@ def main():
             uri = root.resolve().as_uri()
 
             comment_checks(browser, name, uri)
+            regression_checks(browser, name, uri)
 
             # Wireframes: loads, Components page lists the kit
             pg = page()

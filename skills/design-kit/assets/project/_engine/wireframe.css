@@ -148,7 +148,10 @@ body.hide-anno .anno { display:none; }
 
 /* ---- Views ---- */
 .view { display:none; } .view.active { display:block; }
-.thumb { zoom: var(--z, .25); pointer-events: none; display:flex; gap:40px; align-items:flex-start; }
+.thumb { zoom: var(--z, .25); pointer-events: none; display:flex; gap:40px; align-items:flex-start; overflow:hidden; max-width:100%; }
+/* 375: a wide thumbnail must clip inside its card, not widen the page */
+#modules section > div { min-width:0; max-width:100%; }
+#modules section button { max-width:100%; min-width:0; overflow:hidden; }
 
 /* ---- Zoomable stages (single screen + diagrams) ---- */
 .zoom-wrap { overflow:auto; height: calc(100vh - var(--tbh, 48px) - 48px); background:#f1f5f9; border-radius:8px; }
@@ -168,6 +171,7 @@ body.space-held .zoom-wrap { cursor: grab; }
            font-size:11px; font-weight:700; align-items:center; justify-content:center; }
 .pin-tag.done { background:#64748b; }
 .comp-hover { outline: 2px solid #e11d48 !important; outline-offset: 2px !important; cursor: crosshair; }
+.pick { outline: 3px solid #7c3aed !important; outline-offset: 2px !important; }
 .pin.missing { background:#b91c1c; box-shadow:0 0 0 3px #fecaca; }
 button.pin { border:0; padding:0; font:inherit; cursor:pointer; }
 body.commenting #sg-inner .frame-desktop, body.commenting #sg-inner .frame-tablet, body.commenting #sg-inner .frame-mobile { cursor: crosshair; outline: 2px dashed #e11d48; outline-offset: 4px; }
