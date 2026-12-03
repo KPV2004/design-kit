@@ -354,27 +354,55 @@
       }
       return parts.join(' > ');
     }
+    /** A component's name comes from its field, never from typed or sample text. */
+    function fieldLabel(el) {
+      const doc = el.ownerDocument || document;
+      const clean = s => (s || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+      const aria = clean(el.getAttribute('aria-label'));
+      if (aria) return aria;
+      const refs = (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean);
+      if (refs.length) {
+        const text = clean(refs.map(id => doc.getElementById(id)?.textContent || '').join(' '));
+        if (text) return text;
+      }
+      if (el.id) {
+        const lab = doc.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+        if (lab) { const t = clean(lab.textContent); if (t) return t; }
+      }
+      const wrap = el.closest('label');
+      if (wrap) { const t = clean(wrap.textContent); if (t) return t; }
+      const ph = clean(el.getAttribute('placeholder'));
+      if (ph) return ph;
+      let scope = el;
+      for (let i = 0; scope && i < 4; i++, scope = scope.parentElement) {
+        const lab = scope.parentElement?.querySelector(':scope > .wf-label, :scope > .mk-label');
+        if (lab) { const t = clean(lab.textContent); if (t) return t; }
+      }
+      return '';
+    }
+
     function componentOf(el, root) {
       if (!el || el === root) return null;
       const data = {};
       for (const a of el.attributes) if (a.name.startsWith('data-') && !a.name.startsWith('data-c') && a.name !== 'data-state' && !runtimeData(a.name)) data[a.name] = a.value;
+      const classes = [...el.classList].filter(stableClass).sort();
       return {
         tag: el.tagName.toLowerCase(),
         id: el.id || null,
-        classes: [...el.classList].filter(stableClass).sort(),
+        classes,
         data,
-        label: (el.getAttribute('aria-label') || el.getAttribute('alt') || el.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 60),
+        label: fieldLabel(el) || classes.join('.') || el.tagName.toLowerCase(),
         selector: selectorFor(el, root),
       };
     }
-    /** Same rule as the wireframe engine: an id or data-* that is gone means missing, not a
-        fallback to a leftover class; classes alone must name one element or one label. */
+    /** Same rule as the wireframe engine: id, unique data-*, unique class, then the CSS path.
+        The label only disambiguates duplicates; a gone id/data means missing. */
     function resolveComponent(comp, root) {
       if (!comp || !root) return null;
       const labelMatches = el => {
         const label = (comp.label || '').trim();
         if (!label) return false;
-        return (el.getAttribute('aria-label') || el.innerText || '').replace(/\s+/g, ' ').trim().startsWith(label.slice(0, 24));
+        try { return fieldLabel(el).startsWith(label.slice(0, 24)); } catch { return false; }
       };
       if (comp.id) return root.querySelector('#' + CSS.escape(comp.id)) || null;
       const entries = Object.entries(comp.data || {});
@@ -386,15 +414,16 @@
       }
       if (comp.classes && comp.classes.length) {
         const list = [...root.querySelectorAll((comp.tag || '*') + '.' + comp.classes.map(c => CSS.escape(c)).join('.'))];
+        if (list.length === 1) return list[0];
         const named = list.filter(labelMatches);
         if (named.length === 1) return named[0];
-        if (list.length === 1 && !(comp.label || '').trim()) return list[0];
-        return null;
+        // Duplicated classes and no label match: fall through to the saved CSS path.
       }
       if (comp.selector) { try { return root.querySelector(comp.selector) || null; } catch { return null; } }
       return null;
     }
-    const chip = comp => !comp ? '' : `${comp.classes && comp.classes.length ? comp.classes.join('.') : comp.tag} · ${comp.label || '—'}`;
+    const compName = comp => comp.classes && comp.classes.length ? comp.classes.join('.') : comp.tag;
+    const chip = comp => !comp ? '' : `${compName(comp)}${comp.label && comp.label !== compName(comp) ? ' · ' + comp.label : ''}`;
 
     function pinLayer() {
       const screen = active(); if (!screen) return null;
@@ -727,7 +756,8 @@
     };
     const forScreen = id => comments.filter(c => c.key === 'screen:' + id);
     const escHtml = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
-    const chipOf = comp => !comp ? '' : `${comp.classes && comp.classes.length ? comp.classes.join('.') : comp.tag} · ${comp.label || '—'}`;
+    const compName = comp => comp.classes && comp.classes.length ? comp.classes.join('.') : comp.tag;
+    const chipOf = comp => !comp ? '' : `${compName(comp)}${comp.label && comp.label !== compName(comp) ? ' · ' + comp.label : ''}`;
     const fmtAt = iso => {
       const d = new Date(iso); if (Number.isNaN(d.getTime())) return '';
       const mon = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getMonth()];
@@ -736,43 +766,19 @@
     // Missing is decided by the frame, which sees the rendered elements (the shell cannot read a
     // file:// iframe's DOM). These ids arrive in a 'pins-missing' message.
     let missingIds = new Set();
-    function findComponent(comp, root) {
-      if (!comp || !root) return null;
-      const labelMatches = el => {
-        const label = (comp.label || '').trim();
-        if (!label) return false;
-        return (el.getAttribute('aria-label') || el.innerText || '').replace(/\s+/g, ' ').trim().startsWith(label.slice(0, 24));
-      };
-      if (comp.id) return root.querySelector('#' + CSS.escape(comp.id)) || null;
-      const entries = Object.entries(comp.data || {});
-      if (entries.length) {
-        const hit = [...root.querySelectorAll(comp.tag || '*')].filter(el => entries.every(([k, v]) => el.getAttribute(k) === v));
-        if (hit.length === 1) return hit[0];
-        const named = hit.filter(labelMatches);
-        return named.length === 1 ? named[0] : null;
-      }
-      if (comp.classes && comp.classes.length) {
-        const list = [...root.querySelectorAll((comp.tag || '*') + '.' + comp.classes.map(c => CSS.escape(c)).join('.'))];
-        const named = list.filter(labelMatches);
-        if (named.length === 1) return named[0];
-        if (list.length === 1 && !(comp.label || '').trim()) return list[0];
-        return null;
-      }
-      if (comp.selector) { try { return root.querySelector(comp.selector) || null; } catch { return null; } }
-      return null;
-    }
     function renderComments() {
       const all = current ? forScreen(current) : [];
       const list = all.filter(c => mcFilter === 'all' ? true : mcFilter === 'done' ? c.done : !c.done);
       const open = all.filter(c => !c.done).length;
       $('c-count-line').textContent = `${all.length} comment${all.length === 1 ? '' : 's'} · ${open} open`;
-      const miss = all.filter(c => missingIds.has(c.id)).length;
+      all.forEach(c => { c.missing = Boolean(c.component) && missingIds.has(c.id); });
+      const miss = all.filter(c => c.missing).length;
       $('c-missing').classList.toggle('hidden', miss === 0);
       $('c-missing').textContent = miss === 1 ? '1 comment cannot find its component' : `${miss} comments cannot find their components`;
       const warn = $('c-warning');
       if (warn) { warn.classList.toggle('hidden', miss === 0); warn.textContent = miss === 1 ? '⚠ 1 comment cannot find its component' : `⚠ ${miss} comments cannot find their components`; }
       $('c-list').innerHTML = list.length ? list.map((c, i) => {
-        const missing = c.component && missingIds.has(c.id);
+        const missing = c.missing;
         const comp = c.component;
         return `<div class="c-card${missing ? ' lost' : ''}" data-mcid="${c.id}">
           <div class="c-top"><span class="c-pin-no">${i + 1}</span><span class="c-tag ${c.type.toLowerCase()}">${escHtml(c.type)}</span>
@@ -830,7 +836,7 @@
         const title = byId(id)?.dataset.title || '(screen removed)';
         md += `\n## [${base}:mock] ${title}\n`;
         forScreen(id).forEach((c, i) => {
-          const comp = c.component ? ` · component ${chipOf(c.component)}${findComponent(c.component, (() => { const h = document.createElement('div'); h.innerHTML = byId(id)?.innerHTML || ''; return h; })()) ? '' : " (Can't find this component)"}` : '';
+          const comp = c.component ? ` · component ${chipOf(c.component)}${c.missing ? " (Can't find this component)" : ''}` : '';
           md += `${i + 1}. ${c.done ? '✅ ' : ''}**${c.type}**${comp} — ${(c.text || '(no details)').trim().replace(/\n+/g, ' ')}\n`;
         });
       });

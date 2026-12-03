@@ -313,8 +313,39 @@
     }
 
     /**
+     * A component's name comes from its field, never from text the user typed or sample content:
+     * aria-label → aria-labelledby → <label for> / wrapping label → placeholder →
+     * the nearest .wf-label / .mk-label → '' (callers fall back to the class).
+     */
+    function fieldLabel(el) {
+      const doc = el.ownerDocument || document;
+      const clean = s => (s || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+      const aria = clean(el.getAttribute('aria-label'));
+      if (aria) return aria;
+      const refs = (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean);
+      if (refs.length) {
+        const text = clean(refs.map(id => doc.getElementById(id)?.textContent || '').join(' '));
+        if (text) return text;
+      }
+      if (el.id) {
+        const lab = doc.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+        if (lab) { const t = clean(lab.textContent); if (t) return t; }
+      }
+      const wrap = el.closest('label');
+      if (wrap) { const t = clean(wrap.textContent); if (t) return t; }
+      const ph = clean(el.getAttribute('placeholder'));
+      if (ph) return ph;
+      let scope = el;
+      for (let i = 0; scope && i < 4; i++, scope = scope.parentElement) {
+        const lab = scope.parentElement?.querySelector(':scope > .wf-label, :scope > .mk-label');
+        if (lab) { const t = clean(lab.textContent); if (t) return t; }
+      }
+      return '';
+    }
+
+    /**
      * The stable identity of a component for a comment: its id, its data-* attributes and the
-     * wf- and mk- classes it is made of, plus a human label and a CSS path as the last resort.
+     * wf- and mk- classes it is made of, plus a field label and a CSS path as the last resort.
      */
     function componentOf(el, frame) {
       if (!el || el === frame) return null;
@@ -322,12 +353,12 @@
       for (const a of el.attributes) {
         if (a.name.startsWith('data-') && !a.name.startsWith('data-c') && a.name !== 'data-frame' && !runtimeData(a.name)) data[a.name] = a.value;
       }
-      const label = (el.getAttribute('aria-label') || el.getAttribute('alt') || el.innerText || '')
-        .replace(/\s+/g, ' ').trim().slice(0, 60);
+      const classes = [...el.classList].filter(stableClass).sort();
+      const label = fieldLabel(el) || classes.join('.') || el.tagName.toLowerCase();
       return {
         tag: el.tagName.toLowerCase(),
         id: el.id || null,
-        classes: [...el.classList].filter(stableClass).sort(),
+        classes,
         data,
         label,
         selector: selectorFor(el, frame),
@@ -336,16 +367,15 @@
 
     /**
      * Finds the element a saved comment points at, or null when the design no longer has it.
-     * An id or a data-* attribute was captured because it identified one element: when it is gone
-     * we report missing instead of falling back to a class that happens to be left over. Classes
-     * alone must still name exactly one element (or one label) to count.
+     * Identity order: id, unique data-*, unique class, then the CSS path. An id or data value that
+     * is gone means missing (never a leftover class); the label only disambiguates duplicates.
      */
     function resolveComponent(comp, frame) {
       if (!comp || !frame) return null;
       const labelMatches = el => {
         const label = (comp.label || '').trim();
         if (!label) return false;
-        return (el.getAttribute('aria-label') || el.innerText || '').replace(/\s+/g, ' ').trim().startsWith(label.slice(0, 24));
+        try { return fieldLabel(el).startsWith(label.slice(0, 24)); } catch { return false; }
       };
       if (comp.id) return frame.querySelector('#' + CSS.escape(comp.id)) || null;
       const entries = Object.entries(comp.data || {});
@@ -359,11 +389,10 @@
       if (comp.classes && comp.classes.length) {
         const sel = (comp.tag || '*') + '.' + comp.classes.map(c => CSS.escape(c)).join('.');
         const byClass = [...frame.querySelectorAll(sel)];
+        if (byClass.length === 1) return byClass[0];
         const named = byClass.filter(labelMatches);
         if (named.length === 1) return named[0];
-        // One unnamed component with this class may still be the one the comment meant.
-        if (byClass.length === 1 && !(comp.label || '').trim()) return byClass[0];
-        return null;
+        // Duplicated classes and no label match: fall through to the saved CSS path.
       }
       if (comp.selector) {
         try { return frame.querySelector(comp.selector) || null; } catch { return null; }
@@ -389,9 +418,10 @@
       ? `${comp.tag}${comp.id ? '#' + comp.id : ''}${comp.classes?.length ? '.' + comp.classes.join('.') : ''}`
       : '';
     /** The chip the review UI shows: wf-input · Channel name. */
-    const componentChip = comp => !comp ? '' : `${comp.classes?.length ? comp.classes.join('.') : comp.tag} · ${comp.label || '—'}`;
+    const compName = comp => comp.classes?.length ? comp.classes.join('.') : comp.tag;
+    const componentChip = comp => !comp ? '' : `${compName(comp)}${comp.label && comp.label !== compName(comp) ? ' · ' + comp.label : ''}`;
     /** The export line: Component: wf-input · Channel name · #c-name. */
-    const componentLine = comp => !comp ? '' : `${comp.classes?.length ? comp.classes.join('.') : comp.tag} · ${comp.label || '—'}${comp.id ? ' · #' + comp.id : ''}`;
+    const componentLine = comp => !comp ? '' : `${compName(comp)}${comp.label && comp.label !== compName(comp) ? ' · ' + comp.label : ''}${comp.id ? ' · #' + comp.id : ''}`;
 
     /** Pins are placed on the component itself, so the same comment works on desktop and on 375. */
     function pinPosition(c, frame) {
@@ -426,7 +456,7 @@
     function commentHTML(c, n) {
       const where = c.frame ? `${c.frame} · near "${c.near || '-'}"` : 'Whole page';
       const frame = c.frameIndex != null ? framesInStage()[c.frameIndex] : null;
-      const missing = componentMissing(c, frame);
+      const missing = Boolean(c.component) && c.missing === true;
       const chip = c.component ? componentChip(c.component) : '';
       return `<div class="c-item border rounded p-2 space-y-1 ${c.id === selCid ? 'sel' : ''} ${missing ? 'lost' : ''}" data-cid="${c.id}">
         <div class="flex items-center gap-2 text-xs"><span class="pin-tag ${c.done ? 'done' : ''}">${n}</span>
@@ -461,11 +491,12 @@
     function refreshComments() {
       const key = keyOf(); if (!key) return;
       const all = listFor(key), list = shownFor(all), wrap = current ? $('s-comments') : $('dg-comments');
+      if (current) all.forEach(c => { c.missing = componentMissing(c, framesInStage()[c.frameIndex]); });
       wrap.innerHTML = list.length ? list.map(c => commentHTML(c, all.indexOf(c) + 1)).join('') : '<p class="text-slate-400 text-xs">No comments yet</p>';
       const openN = all.filter(c => !c.done).length;
       const count = $('s-count');
       if (count) count.textContent = `${all.length} comment${all.length === 1 ? '' : 's'} · ${openN} open`;
-      const missingN = current ? all.filter(c => componentMissing(c, framesInStage()[c.frameIndex])).length : 0;
+      const missingN = current ? all.filter(c => c.missing).length : 0;
       const missEl = $('s-missing');
       if (missEl) {
         missEl.classList.toggle('hidden', missingN === 0);
@@ -617,20 +648,14 @@
       if (commentMode && !current) showScreen(ids[0]);
     }
 
-    /** Resolve a saved component against the screen template, so export can flag a missing one. */
-    function resolveForExport(c, id) {
-      const t = tplById(id);
-      if (!t || !c.component) return null;
-      const host = document.createElement('div');
-      host.appendChild(t.content.cloneNode(true));
-      return resolveComponent(c.component, host);
-    }
-
     /* ---------- 5. Export ---------- */
     function exportMarkdown() {
       const now = new Date(), pad = n => String(n).padStart(2, '0');
       const d = `${pad(now.getDate())}/${pad(now.getMonth() + 1)}/${now.getFullYear()} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
       const open = comments.filter(c => !c.done);
+      // The current screen is live: refresh its missing state before writing the export. Other
+      // screens keep the state from when they were rendered (never a detached clone).
+      if (current) listFor('screen:' + current).forEach(c => { c.missing = componentMissing(c, framesInStage()[c.frameIndex]); });
       let md = `# Wireframe feedback — ${cfg.app} — v${cfg.version}\n> Exported ${d} · ${open.length} open items · file ${decodeURIComponent(location.pathname.split('/').pop())}\n`;
       const order = k => k.startsWith('screen:') ? ids.indexOf(k.slice(7)) : 1000 + diagrams.findIndex(x => 'diagram:' + x.title === k);
       [...new Set(comments.map(c => c.key))].sort((a, b) => order(a) - order(b)).forEach(k => {
@@ -642,7 +667,7 @@
         listFor(k).forEach((c, i) => {
           const where = c.frame ? ` · ${c.frame} · near "${c.near || '-'}" · position (${c.x}%, ${c.y}%)` : '';
           const comp = c.component
-            ? ` · component ${componentLine(c.component)}${resolveForExport(c, k.slice(7)) ? '' : " (Can't find this component)"}`
+            ? ` · component ${componentLine(c.component)}${c.missing ? " (Can't find this component)" : ''}`
             : '';
           md += `${i + 1}. ${c.done ? '✅ ' : ''}**${c.type}**${where}${comp} — ${c.text.trim().replace(/\n+/g, ' ') || '(no details)'}\n`;
         });

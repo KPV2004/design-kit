@@ -224,11 +224,11 @@ def regression_checks(browser, kind, uri):
         check(pg.is_visible('#sg-warn'), 'the canvas warning stays hidden while a component is missing')
         pg.evaluate("(() => { const k='wf-feedback:'+location.pathname; localStorage.removeItem(k); })()")
 
-        # DK31-02: a removed button must not re-attach to the one leftover button with the same class
+        # DK31-02: a removed component with an id must not re-attach to a leftover element with the same class
         pg.evaluate("""(sid) => {
           const k='wf-feedback:'+location.pathname;
           localStorage.setItem(k, JSON.stringify([{id:'gone-class',key:'screen:'+sid,frame:'desktop',frameIndex:0,x:50,y:50,near:'Approve',
-            component:{tag:'button',id:null,classes:['wf-btn','primary'],data:{},label:'Approve',selector:'button.wf-btn.primary'},
+            component:{tag:'button',id:'approve-btn',classes:['wf-btn','primary'],data:{},label:'Approve',selector:'button.wf-btn.primary'},
             type:'Fix',text:'x',done:false,at:new Date().toISOString()}]));
           location.reload();
         }""", sid)
@@ -253,6 +253,27 @@ def regression_checks(browser, kind, uri):
               'the pick-time class/data are saved into the comment')
         pg.reload(wait_until='commit'); pg.wait_for_function("document.readyState !== 'loading'"); pg.wait_for_timeout(1600)
         check(not pg.is_visible('#s-missing'), 'a comment made with Tab/Enter is missing after reload')
+
+        # DK31 export: a mouse comment on an input that repeats in the other device frames must
+        # resolve in the same frame context in the export, not in the whole template clone.
+        pg.evaluate("localStorage.removeItem('wf-feedback:'+location.pathname)")
+        pg.reload(wait_until='commit'); pg.wait_for_function("document.readyState !== 'loading'"); pg.wait_for_timeout(1500)
+        pg.select_option('#screen-select', sid); pg.wait_for_timeout(500)
+        pg.click('#c-mode')
+        wf_input = pg.locator('#sg-inner .frame-desktop .wf-input').first
+        input_text = wf_input.inner_text()
+        wf_input.click(); pg.wait_for_timeout(400)
+        check(not pg.is_visible('#s-missing'), 'an input comment is already missing in the UI')
+        comp = (pg.evaluate("JSON.parse(localStorage.getItem('wf-feedback:'+location.pathname)||'[]')")[0] or {}).get('component') or {}
+        check(bool(comp.get('label')) and comp.get('label') != input_text,
+              'the field label is taken from the sample text/value instead of the field')
+        pg.reload(wait_until='commit'); pg.wait_for_function("document.readyState !== 'loading'"); pg.wait_for_timeout(1500)
+        pg.evaluate("document.querySelector('#sg-inner .frame-desktop .wf-input').textContent='changed after reload'")
+        check(not pg.is_visible('#s-missing'), 'an input comment is missing in the UI after reload')
+        pg.click('[data-act=export]'); pg.wait_for_timeout(200)
+        check("(Can't find this component)" not in pg.input_value('#export-text'),
+              'export marks a visible input comment as missing')
+        pg.keyboard.press('Escape')
 
         # DK31-05: 375 must not scroll the page sideways
         pg.set_viewport_size({'width': 375, 'height': 812}); pg.wait_for_timeout(400)
@@ -286,6 +307,50 @@ def regression_checks(browser, kind, uri):
         pg.click('#c-export'); pg.wait_for_timeout(200)
         check("(Can't find this component)" not in pg.input_value('#c-export-text'),
               'export flags a runtime gallery component as missing')
+        pg.click('#c-close-export')
+        # same check after a reload, for a mouse-created comment
+        pg.reload(wait_until='commit'); pg.wait_for_function("document.readyState !== 'loading'"); pg.wait_for_timeout(2200)
+        pg.click('#c-export'); pg.wait_for_timeout(200)
+        check("(Can't find this component)" not in pg.input_value('#c-export-text'),
+              'export marks a mouse-created comment missing after reload')
+        pg.click('#c-close-export')
+
+        # A field whose value changes after reload: label must come from the field, not the value.
+        pg.evaluate("localStorage.removeItem('mk-feedback:'+location.pathname)")
+        pg.reload(wait_until='commit'); pg.wait_for_function("document.readyState !== 'loading'"); pg.wait_for_timeout(2200)
+        pg.select_option('#screen-select', 'design-system:mock'); pg.wait_for_timeout(700)
+        frame = [f for f in pg.frames if f != pg.main_frame][0]
+        frame.locator('#g-sup').fill('Typed supplier value')
+        pg.click('#c-mode'); pg.wait_for_timeout(200)
+        frame.locator('#g-sup').click(); pg.wait_for_timeout(500)
+        stored = pg.evaluate("JSON.parse(localStorage.getItem('mk-feedback:'+location.pathname)||'[]')")
+        check(bool(stored and stored[0].get('component', {}).get('label') == 'Supplier'),
+              'the mock field label is not taken from the field name')
+        check('Typed supplier value' not in (stored[0].get('component', {}).get('label') or ''),
+              'the mock comment label contains the typed value')
+        pg.reload(wait_until='commit'); pg.wait_for_function("document.readyState !== 'loading'"); pg.wait_for_timeout(2200)
+        frame = [f for f in pg.frames if f != pg.main_frame][0]
+        frame.evaluate("document.getElementById('g-sup').value='Changed after reload'")
+        pg.click('#c-export'); pg.wait_for_timeout(200)
+        check("(Can't find this component)" not in pg.input_value('#c-export-text'),
+              'export marks a changed field comment missing after reload')
+        pg.click('#c-close-export')
+
+        # A component with no id/data (gallery switch): unique class identity.
+        pg.evaluate("localStorage.removeItem('mk-feedback:'+location.pathname)")
+        pg.reload(wait_until='commit'); pg.wait_for_function("document.readyState !== 'loading'"); pg.wait_for_timeout(2200)
+        pg.select_option('#screen-select', 'design-system:mock'); pg.wait_for_timeout(700)
+        pg.click('#c-mode'); pg.wait_for_timeout(200)
+        frame = [f for f in pg.frames if f != pg.main_frame][0]
+        frame.locator('#component-gallery .mk-switch').click(); pg.wait_for_timeout(500)
+        stored = pg.evaluate("JSON.parse(localStorage.getItem('mk-feedback:'+location.pathname)||'[]')")
+        c0 = (stored[0].get('component') if stored else {}) or {}
+        check(not c0.get('id') and not (c0.get('data') or {}), 'the no-id component unexpectedly has an id/data identity')
+        pg.reload(wait_until='commit'); pg.wait_for_function("document.readyState !== 'loading'"); pg.wait_for_timeout(2200)
+        check(not pg.is_visible('#c-missing'), 'a no-id/data mock component is missing after reload')
+        pg.click('#c-export'); pg.wait_for_timeout(200)
+        check("(Can't find this component)" not in pg.input_value('#c-export-text'),
+              'export marks a no-id/data mock component as missing')
         pg.click('#c-close-export')
 
         # DK31-01 (mock): hiding a commented component updates the panel counter and the warning
