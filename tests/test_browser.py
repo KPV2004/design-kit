@@ -277,6 +277,20 @@ def regression_checks(browser, kind, uri):
               'a component without a field label repeats its class as the label')
         pg.keyboard.press('Escape')
 
+        # Buttons keep the visible text as their label (Sign in), not the class.
+        pg.evaluate("localStorage.removeItem('wf-feedback:'+location.pathname)")
+        pg.reload(wait_until='commit'); pg.wait_for_function("document.readyState !== 'loading'"); pg.wait_for_timeout(1500)
+        pg.select_option('#screen-select', 'login'); pg.wait_for_timeout(500)
+        pg.click('#c-mode')
+        pg.locator('#sg-inner .frame-desktop button.wf-btn').first.click(); pg.wait_for_timeout(400)
+        stored = pg.evaluate("JSON.parse(localStorage.getItem('wf-feedback:'+location.pathname)||'[]')")
+        check(bool(stored) and stored[0].get('component', {}).get('label') == 'Sign in',
+              'a button label does not use its visible text')
+        pg.click('[data-act=export]'); pg.wait_for_timeout(200)
+        md = pg.input_value('#export-text')
+        check('Sign in' in md and "(Can't find this component)" not in md, 'the exported button is missing its text')
+        pg.keyboard.press('Escape')
+
         # DK31-05: 375 must not scroll the page sideways
         pg.set_viewport_size({'width': 375, 'height': 812}); pg.wait_for_timeout(400)
         check(pg.evaluate("document.documentElement.scrollWidth") <= 375, 'the single-screen view scrolls sideways at 375')
@@ -355,6 +369,7 @@ def regression_checks(browser, kind, uri):
         md = pg.input_value('#c-export-text')
         check("(Can't find this component)" not in md, 'export marks a no-id/data mock component as missing')
         check('mk-switch · mk-switch' not in md, 'the mock export repeats a class as the label')
+        check('Email alerts' in md, 'the mock export lost the button visible text')
         pg.click('#c-close-export')
 
         # DK31-01 (mock): hiding a commented component updates the panel counter and the warning

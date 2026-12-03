@@ -380,6 +380,19 @@
       }
       return '';
     }
+    // Buttons, links and headings are named by the text the user sees; form fields are not
+    // (their visible text may be a typed value or sample data).
+    const VISIBLE_TEXT_SEL = 'button, a, [role="button"], [role="link"], h1, h2, h3, h4, h5, h6, [role="heading"], .wf-h1, .wf-h2, .wf-h3';
+    function componentLabel(el) {
+      const clean = s => (s || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+      if (el.matches?.(VISIBLE_TEXT_SEL)) {
+        const text = clean(el.innerText || el.textContent);
+        if (text) return text;
+        return clean(el.getAttribute('aria-label'));
+      }
+      return fieldLabel(el);
+    }
+
 
     function componentOf(el, root) {
       if (!el || el === root) return null;
@@ -391,7 +404,7 @@
         id: el.id || null,
         classes,
         data,
-        label: fieldLabel(el),
+        label: componentLabel(el),
         selector: selectorFor(el, root),
       };
     }
@@ -402,7 +415,7 @@
       const labelMatches = el => {
         const label = (comp.label || '').trim();
         if (!label) return false;
-        try { return fieldLabel(el).startsWith(label.slice(0, 24)); } catch { return false; }
+        try { return componentLabel(el).startsWith(label.slice(0, 24)); } catch { return false; }
       };
       if (comp.id) return root.querySelector('#' + CSS.escape(comp.id)) || null;
       const entries = Object.entries(comp.data || {});
