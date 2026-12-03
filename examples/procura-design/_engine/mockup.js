@@ -78,6 +78,10 @@
         </select>
         <span class="ml-2 text-muted">Theme:</span>
         <select id="theme-select" aria-label="Mockup theme"></select>
+        <span class="ml-2 w-px h-5 bg-neutral-300"></span>
+        <button id="c-mode" aria-pressed="false" title="Comment mode (C)">Comments</button>
+        <button id="c-export" title="Export comments as markdown">Export <span id="c-count" class="text-xs">(0)</span></button>
+        <span id="c-hint" class="text-xs text-muted hidden">Comment mode on · Click a component to attach a comment · C toggles · Esc clears</span>
         <label class="ml-2 flex items-center gap-1 cursor-pointer"><input type="checkbox" id="anno-toggle" checked> Pins</label>
         <label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" id="notes-toggle" checked> Notes</label>
       </div>
@@ -90,9 +94,27 @@
       <p id="n-meta" class="text-zinc-500 text-xs mb-3"></p>
       <div id="n-list" class="space-y-2"></div>
       <div id="n-hint" class="mt-4 hidden"><p class="font-medium text-xs text-muted mb-1">How to try this screen</p><p class="text-xs bg-page rounded p-2"></p></div>
+      <hr class="my-4">
+      <div class="flex items-center justify-between mb-1"><h3 class="font-semibold text-sm">Comments</h3></div>
+      <p id="c-count-line" class="text-xs text-muted mb-1"></p>
+      <p id="c-missing" class="text-xs text-red-700 mb-1 hidden"></p>
+      <p class="text-xs text-muted mb-2">Comment mode: click a component to add a comment · Tab to pick with the keyboard</p>
+      <div id="c-list" class="space-y-2"></div>
     </aside>
   </div>
-</div>`;
+</div>
+<dialog id="c-export-dialog" class="rounded-lg p-0 w-[min(720px,95vw)]">
+  <div class="p-5 space-y-3">
+    <h2 class="font-semibold text-lg">Export comments</h2>
+    <textarea id="c-export-text" class="w-full h-80 border rounded p-2 font-mono text-xs" readonly></textarea>
+    <div class="flex flex-wrap gap-2 justify-end">
+      <button id="c-clear-done" class="border rounded px-3 py-1.5">Clear done items</button>
+      <button id="c-download" class="border rounded px-3 py-1.5">Download .md</button>
+      <button id="c-copy" class="bg-neutral-800 text-white rounded px-3 py-1.5">Copy text</button>
+      <button id="c-close-export" class="border rounded px-3 py-1.5">Close</button>
+    </div>
+  </div>
+</dialog>`;
 
   document.addEventListener('DOMContentLoaded', () => {
     if (!FRAME) document.body.insertAdjacentHTML('afterbegin', SHELL);
@@ -131,6 +153,118 @@
       if (d.type === 'theme-vars' && d.map) for (const [t, v] of Object.entries(d.map)) document.documentElement.style.setProperty('--c-' + t, v);
     });
     window.addEventListener('hashchange', () => showScreen(location.hash.slice(1)));
+
+    /* ---------- Component comments inside the frame ---------- */
+    const STABLE = /^(wf-|mk-)/;
+    let commentMode = false, pins = [];
+    const active = () => document.querySelector('.screen.active');
+    function selectorFor(el, root) {
+      const parts = []; let node = el;
+      while (node && node !== root && node.nodeType === 1 && parts.length < 6) {
+        let part = node.tagName.toLowerCase();
+        const cls = [...node.classList].filter(c => STABLE.test(c) && c !== 'mk-comp-hover');
+        if (cls.length) part += '.' + cls.map(c => CSS.escape(c)).join('.');
+        else if (node.id) part = '#' + CSS.escape(node.id);
+        parts.unshift(part); node = node.parentElement;
+      }
+      return parts.join(' > ');
+    }
+    function componentOf(el, root) {
+      if (!el || el === root) return null;
+      const data = {};
+      for (const a of el.attributes) if (a.name.startsWith('data-') && !a.name.startsWith('data-c') && a.name !== 'data-state') data[a.name] = a.value;
+      return {
+        tag: el.tagName.toLowerCase(),
+        id: el.id || null,
+        classes: [...el.classList].filter(c => STABLE.test(c) && c !== 'mk-comp-hover').sort(),
+        data,
+        label: (el.getAttribute('aria-label') || el.getAttribute('alt') || el.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 60),
+        selector: selectorFor(el, root),
+      };
+    }
+    function resolveComponent(comp, root) {
+      if (!comp || !root) return null;
+      if (comp.id) { const byId = root.querySelector('#' + CSS.escape(comp.id)); if (byId) return byId; }
+      const entries = Object.entries(comp.data || {});
+      if (entries.length) {
+        const hit = [...root.querySelectorAll(comp.tag || '*')].find(el => entries.every(([k, v]) => el.getAttribute(k) === v));
+        if (hit) return hit;
+      }
+      if (comp.classes && comp.classes.length) {
+        const sel = (comp.tag || '*') + '.' + comp.classes.map(c => CSS.escape(c)).join('.');
+        const list = [...root.querySelectorAll(sel)];
+        if (list.length === 1) return list[0];
+        if (list.length > 1) return list.find(el => (el.getAttribute('aria-label') || el.innerText || '').replace(/\s+/g, ' ').trim().startsWith((comp.label || '').slice(0, 24))) || list[0];
+      }
+      if (comp.selector) { try { return root.querySelector(comp.selector); } catch {} }
+      return null;
+    }
+    const chip = comp => !comp ? '' : `${comp.classes && comp.classes.length ? comp.classes.join('.') : comp.tag} · ${comp.label || '—'}`;
+
+    function pinLayer() {
+      const screen = active(); if (!screen) return null;
+      let layer = screen.querySelector(':scope > .mk-pin-layer');
+      if (!layer) {
+        layer = document.createElement('div');
+        layer.className = 'mk-pin-layer';
+        layer.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:40';
+        if (getComputedStyle(screen).position === 'static') screen.style.position = 'relative';
+        screen.appendChild(layer);
+      }
+      return layer;
+    }
+    function renderPins() {
+      const screen = active(); if (!screen) return;
+      const layer = pinLayer(); layer.innerHTML = '';
+      pins.filter(p => p.screen === screen.id).forEach((p, i) => {
+        const el = p.component ? resolveComponent(p.component, screen) : null;
+        const missing = Boolean(p.component) && !el;
+        const host = el || screen;
+        const sr = screen.getBoundingClientRect(), hr = host.getBoundingClientRect();
+        const x = el ? (hr.left + hr.width / 2 - sr.left) / sr.width * 100 : (p.x ?? 50);
+        const y = el ? (hr.top + hr.height / 2 - sr.top) / sr.height * 100 : (p.y ?? 50);
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'mk-pin' + (p.done ? ' done' : '') + (missing ? ' missing' : '');
+        b.style.left = x + '%'; b.style.top = y + '%';
+        b.textContent = i + 1;
+        b.title = missing ? `Comment ${i + 1} — Can't find this component` : `Comment ${i + 1}${p.component ? ' on ' + chip(p.component) : ''}`;
+        b.setAttribute('aria-label', b.title);
+        b.onclick = e => { e.stopPropagation(); parent.postMessage({ type: 'comment-focus', id: p.id }, '*'); };
+        layer.appendChild(b);
+      });
+    }
+    document.addEventListener('mousemove', e => {
+      if (!commentMode) return;
+      const screen = active(); if (!screen) return;
+      screen.querySelectorAll('.mk-comp-hover').forEach(el => el.classList.remove('mk-comp-hover'));
+      const t = e.target;
+      if (t && t !== screen && !t.closest('.mk-pin')) t.classList.add('mk-comp-hover');
+    }, true);
+    document.addEventListener('click', e => {
+      if (!commentMode) return;
+      const screen = active(); if (!screen) return;
+      if (e.target.closest('.mk-pin')) return;
+      e.preventDefault(); e.stopPropagation();
+      const sr = screen.getBoundingClientRect();
+      const comp = componentOf(e.target, screen);
+      screen.querySelectorAll('.mk-comp-hover').forEach(el => el.classList.remove('mk-comp-hover'));
+      parent.postMessage({
+        type: 'comment-add', screen: screen.id, component: comp,
+        x: +(((e.clientX - sr.left) / sr.width) * 100).toFixed(1),
+        y: +(((e.clientY - sr.top) / sr.height) * 100).toFixed(1),
+      }, '*');
+    }, true);
+    window.addEventListener('message', e => {
+      const d = e.data || {};
+      if (d.type === 'comment-mode') {
+        commentMode = Boolean(d.value);
+        document.body.classList.toggle('is-commenting', commentMode);
+      }
+      if (d.type === 'pins') { pins = d.list || []; renderPins(); }
+    });
+    const _showScreen = window.showScreen;
+    window.showScreen = function (id) { _showScreen(id); requestAnimationFrame(renderPins); };
+    window.addEventListener('resize', () => renderPins());
 
     /* ---------- Keyboard & ARIA behavior (WAI-ARIA authoring patterns) ---------- */
     const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
@@ -455,18 +589,156 @@
       $('n-hint').querySelector('p:last-child').textContent = hint;
     }
     function sync(id) {
-      current = id; sel.value = id; renderNotes(id); setViewport(null, false);
+      current = id; sel.value = id; renderNotes(id); setViewport(null, false); renderComments();
       if (location.hash !== '#' + id) history.replaceState(null, '', '#' + id);
     }
-    window.showScreen = function (id) { if (!byId(id)) return; sync(id); frame.contentWindow?.postMessage({ type: 'go', id }, '*'); };
+    window.showScreen = function (id) { if (!byId(id)) return; sync(id); frame.contentWindow?.postMessage({ type: 'go', id }, '*'); postPins(); };
     window.step = d => showScreen(ids[(ids.indexOf(current) + d + ids.length) % ids.length]);
 
-    window.addEventListener('message', e => { const d = e.data || {}; if (d.type === 'screen' && d.id !== current && byId(d.id)) sync(d.id); });
+    /* ---------- Comments: same system as the wireframe, stored per mock path ---------- */
+    const CKEY = 'mk-feedback:' + location.pathname;
+    let comments = [];
+    try { comments = JSON.parse(localStorage.getItem(CKEY) || '[]'); } catch { comments = []; }
+    let commentMode = false;
+    const TYPES = ['Fix', 'Question', 'Add'];
+    const saveComments = () => {
+      try { localStorage.setItem(CKEY, JSON.stringify(comments)); } catch {}
+      $('c-count').textContent = `(${comments.filter(c => !c.done).length})`;
+    };
+    const forScreen = id => comments.filter(c => c.key === 'screen:' + id);
+    const escHtml = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+    const chipOf = comp => !comp ? '' : `${comp.classes && comp.classes.length ? comp.classes.join('.') : comp.tag} · ${comp.label || '—'}`;
+    const fmtAt = iso => {
+      const d = new Date(iso); if (Number.isNaN(d.getTime())) return '';
+      const mon = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getMonth()];
+      return `${d.getDate()} ${mon} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
+    };
+    function missingIn(items) {
+      const scr = byId(current); if (!scr) return 0;
+      const host = document.createElement('div'); host.innerHTML = scr.innerHTML;
+      return items.filter(c => c.component && !findComponent(c.component, host)).length;
+    }
+    function findComponent(comp, root) {
+      if (comp.id) { const el = root.querySelector('#' + CSS.escape(comp.id)); if (el) return el; }
+      const entries = Object.entries(comp.data || {});
+      if (entries.length) {
+        const hit = [...root.querySelectorAll(comp.tag || '*')].find(el => entries.every(([k, v]) => el.getAttribute(k) === v));
+        if (hit) return hit;
+      }
+      if (comp.classes && comp.classes.length) {
+        const list = [...root.querySelectorAll((comp.tag || '*') + '.' + comp.classes.map(c => CSS.escape(c)).join('.'))];
+        if (list.length) return list[0];
+      }
+      if (comp.selector) { try { return root.querySelector(comp.selector); } catch {} }
+      return null;
+    }
+    function renderComments() {
+      const list = current ? forScreen(current) : [];
+      const open = list.filter(c => !c.done).length;
+      $('c-count-line').textContent = `${list.length} comment${list.length === 1 ? '' : 's'} · ${open} open`;
+      const miss = missingIn(list);
+      $('c-missing').classList.toggle('hidden', miss === 0);
+      $('c-missing').textContent = miss === 1 ? '1 comment cannot find its component' : `${miss} comments cannot find their components`;
+      $('c-list').innerHTML = list.length ? list.map((c, i) => {
+        const missing = c.component && !findComponent(c.component, (() => { const h = document.createElement('div'); h.innerHTML = byId(current)?.innerHTML || ''; return h; })());
+        return `<div class="border rounded p-2 space-y-1 text-sm" data-mcid="${c.id}">
+          <div class="flex items-center gap-2 text-xs"><span class="inline-flex min-w-5 h-5 px-1 items-center justify-center rounded-full bg-red-600 text-white">${i + 1}</span>
+            <span class="text-muted truncate">${escHtml(c.frame || 'screen')}</span>
+            <time class="ml-auto text-muted" datetime="${escHtml(c.at || '')}">${escHtml(fmtAt(c.at))}</time>
+            <button class="underline" data-mc="open">Open</button>
+            <button class="underline" data-mc="copy">Copy text</button>
+            <button class="text-muted" data-mc="del" aria-label="Delete comment">✕</button></div>
+          ${c.component ? `<p class="m-0 text-[11px] break-all" data-mcomp>${escHtml(chipOf(c.component))}${missing ? ` — <b class="text-red-700">Can't find this component</b><br><span class="text-muted">it may have been renamed or removed. The comment is kept.</span>` : ''}</p>` : ''}
+          <div class="flex items-center gap-2 text-xs">
+            <select data-mc="type" class="border rounded px-1 py-0.5">${TYPES.map(t => `<option ${t === c.type ? 'selected' : ''}>${t}</option>`).join('')}</select>
+            <label class="flex items-center gap-1"><input type="checkbox" data-mc="done" ${c.done ? 'checked' : ''}> Mark done</label></div>
+          <textarea data-mc="text" rows="3" class="w-full border rounded p-1.5 text-sm" placeholder="What should change and how">${escHtml(c.text)}</textarea>
+        </div>`;
+      }).join('') : '<p class="text-xs text-muted">No comments yet</p>';
+      $('c-list').querySelectorAll('[data-mcid]').forEach(el => {
+        const c = comments.find(x => x.id === el.dataset.mcid);
+        el.querySelector('[data-mc=text]').oninput = e => { c.text = e.target.value; saveComments(); };
+        el.querySelector('[data-mc=type]').onchange = e => { c.type = e.target.value; saveComments(); };
+        el.querySelector('[data-mc=done]').onchange = e => { c.done = e.target.checked; saveComments(); renderComments(); postPins(); };
+        el.querySelector('[data-mc=del]').onclick = () => { comments = comments.filter(x => x.id !== c.id); saveComments(); renderComments(); postPins(); };
+        el.querySelector('[data-mc=copy]').onclick = async e => {
+          try { await navigator.clipboard.writeText(c.text); } catch {}
+          const b = e.currentTarget; b.textContent = 'Copied'; setTimeout(() => b.textContent = 'Copy text', 1200);
+        };
+        el.querySelector('[data-mc=open]').onclick = () => {
+          frame.contentWindow?.postMessage({ type: 'comment-focus', id: c.id }, '*');
+          el.querySelector('textarea')?.focus();
+        };
+      });
+    }
+    function postPins() {
+      if (!frame.contentWindow) return;
+      frame.contentWindow.postMessage({
+        type: 'pins',
+        list: current ? forScreen(current).map(c => ({ id: c.id, x: c.x, y: c.y, component: c.component, done: c.done, screen: current })) : [],
+      }, '*');
+    }
+    function addComment(d) {
+      const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      comments.push({ id, key: 'screen:' + d.screen, frame: 'screen', x: d.x, y: d.y, component: d.component, type: 'Fix', text: '', done: false, at: new Date().toISOString() });
+      saveComments(); renderComments(); postPins();
+      setTimeout(() => document.querySelector(`[data-mcid="${id}"] textarea`)?.focus(), 0);
+    }
+    function exportComments() {
+      const openN = comments.filter(c => !c.done).length;
+      const now = new Date();
+      const appName = (document.title.split('—')[0] || document.getElementById('app-title').textContent || 'App').trim();
+      let md = `# Mockup feedback — ${appName} — ${now.toISOString()}\n> ${openN} open items · ${comments.length} total\n`;
+      const keys = [...new Set(comments.map(c => c.key))];
+      keys.forEach(k => {
+        const id = k.slice(7);
+        const base = id.replace(/:mock$/, '');
+        const title = byId(id)?.dataset.title || '(screen removed)';
+        md += `\n## [${base}:mock] ${title}\n`;
+        const comps = [...new Set(forScreen(id).map(c => c.component).filter(Boolean).map(chipOf))];
+        if (comps.length) md += `Component: ${comps.join(' · ')}\n`;
+        forScreen(id).forEach((c, i) => {
+          const comp = c.component ? ` · component ${chipOf(c.component)}${findComponent(c.component, (() => { const h = document.createElement('div'); h.innerHTML = byId(id)?.innerHTML || ''; return h; })()) ? '' : " (Can't find this component)"}` : '';
+          md += `${i + 1}. ${c.done ? '✅ ' : ''}**${c.type}**${comp} — ${(c.text || '(no details)').trim().replace(/\n+/g, ' ')}\n`;
+        });
+      });
+      if (!comments.length) md += '\n(no comments yet)\n';
+      return md;
+    }
+    $('c-mode').onclick = () => {
+      commentMode = !commentMode;
+      $('c-mode').setAttribute('aria-pressed', String(commentMode));
+      $('c-hint').classList.toggle('hidden', !commentMode);
+      frame.contentWindow?.postMessage({ type: 'comment-mode', value: commentMode }, '*');
+    };
+    $('c-export').onclick = () => { $('c-export-text').value = exportComments(); $('c-export-dialog').showModal(); };
+    $('c-close-export').onclick = () => $('c-export-dialog').close();
+    $('c-copy').onclick = async () => {
+      const t = $('c-export-text');
+      try { await navigator.clipboard.writeText(t.value); } catch { t.select(); document.execCommand('copy'); }
+      $('c-copy').textContent = 'Copied'; setTimeout(() => $('c-copy').textContent = 'Copy text', 1200);
+    };
+    $('c-download').onclick = () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([$('c-export-text').value], { type: 'text/markdown' }));
+      a.download = 'mockup-feedback.md'; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    };
+    $('c-clear-done').onclick = () => { comments = comments.filter(c => !c.done); saveComments(); renderComments(); postPins(); $('c-export-text').value = exportComments(); };
+
+    window.addEventListener('message', e => {
+      const d = e.data || {};
+      if (d.type === 'screen' && d.id !== current && byId(d.id)) { sync(d.id); postPins(); }
+      if (d.type === 'comment-add') addComment(d);
+      if (d.type === 'comment-focus') document.querySelector(`[data-mcid="${d.id}"] textarea`)?.focus();
+    });
     frame.addEventListener('load', () => {
       frame.contentWindow.postMessage({ type: 'state', value: $('state-select').value }, '*');
       frame.contentWindow.postMessage({ type: 'anno', value: $('anno-toggle').checked }, '*');
       frame.contentWindow.postMessage({ type: 'theme', value: themeSel.value }, '*');
       frame.contentWindow.postMessage({ type: 'go', id: current }, '*');
+      frame.contentWindow.postMessage({ type: 'comment-mode', value: commentMode }, '*');
+      postPins();
     });
     sel.onchange = () => showScreen(sel.value);
     document.querySelectorAll('[data-vp]').forEach(b => b.onclick = () => setViewport(b.dataset.vp, true));
@@ -496,10 +768,17 @@
     $('anno-toggle').onchange = e => frame.contentWindow.postMessage({ type: 'anno', value: e.target.checked }, '*');
     $('notes-toggle').onchange = e => shell.classList.toggle('no-notes', !e.target.checked);
     $('tb-toggle').onclick = () => { const c = tb.classList.toggle('collapsed'); $('tb-toggle').textContent = c ? '▸' : '▾'; $('tb-toggle').setAttribute('aria-expanded', String(!c)); };
-    document.addEventListener('keydown', e => { if (e.target.closest('select,input')) return; if (e.key === 'ArrowRight') step(1); if (e.key === 'ArrowLeft') step(-1); });
+    document.addEventListener('keydown', e => {
+      if (e.target.closest('select,input,textarea')) return;
+      if (e.key === 'ArrowRight') step(1);
+      if (e.key === 'ArrowLeft') step(-1);
+      if (e.key === 'c' || e.key === 'C') $('c-mode').click();
+      if (e.key === 'Escape' && commentMode) $('c-mode').click();
+    });
 
     const start = firstId();
     sync(start);
+    saveComments();
     frame.src = location.pathname.split('/').pop() + '?frame=1#' + start;
     setTbh();
   }

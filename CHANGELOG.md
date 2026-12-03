@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Component comments (3.1):** a comment now stores the component it was attached to — its id, `data-*` attributes, the `wf-*`/`mk-*` classes it is made of, a human label and a CSS path as the last resort. Pins sit on that component instead of a coordinate, so the same comment works on desktop and at 375, and it follows the component when the design moves.
+- The mockup engine has the same comment system as the wireframe (localStorage per path, `mk-feedback:`), with comments, Export, Open, Mark done, Copy text and the once-only link rule unchanged.
+- Markdown export adds a `Component:` line under each `## [id]` / `## [id:mock]` heading and names the component in each item; legacy coordinate comments keep their `position (x%, y%)` line.
+- A component that is gone reads **Can't find this component** with *it may have been renamed or removed. The comment is kept.*, and the list says **1 comment cannot find its component** — never a silent drop.
+- Keyboard: Tab reaches every pin and control, Enter opens a pin's comment, Esc leaves comment mode; pins and chips keep 4.5:1 contrast.
+
+### Tests
+- Browser tests cover add / edit / delete / Done, a layout change that keeps the comment attached, a removed component, export, legacy coordinates, and the pin staying on its component at 375 for both engines.
+
 ## 3.0.0 — 2026-11-25
 
 ### Breaking

@@ -167,6 +167,9 @@ body.space-held .zoom-wrap { cursor: grab; }
 .pin-tag { display:inline-flex; min-width:20px; height:20px; padding:0 4px; border-radius:10px; background:#e11d48; color:#fff;
            font-size:11px; font-weight:700; align-items:center; justify-content:center; }
 .pin-tag.done { background:#64748b; }
+.comp-hover { outline: 2px solid #e11d48 !important; outline-offset: 2px !important; cursor: crosshair; }
+.pin.missing { background:#b91c1c; box-shadow:0 0 0 3px #fecaca; }
+button.pin { border:0; padding:0; font:inherit; cursor:pointer; }
 body.commenting #sg-inner .frame-desktop, body.commenting #sg-inner .frame-tablet, body.commenting #sg-inner .frame-mobile { cursor: crosshair; outline: 2px dashed #e11d48; outline-offset: 4px; }
 .c-item.sel { outline: 2px solid #7c3aed; }
 

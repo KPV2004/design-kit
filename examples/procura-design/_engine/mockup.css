@@ -171,3 +171,14 @@
   /* Gallery chrome (design-system page) */
   #component-gallery pre { background:rgb(var(--c-neutral-900)); color:rgb(var(--c-neutral-100)); border-radius:6px; padding:.5rem .75rem; font-size:11px;
             line-height:1.5; overflow:auto; max-height:10rem; white-space:pre-wrap; }
+
+/* ---- Component comments (same system as the wireframe) ---- */
+.mk-pin-layer { position:absolute; inset:0; pointer-events:none; z-index:40; }
+.mk-pin { position:absolute; pointer-events:auto; transform:translate(-50%,-100%); min-width:20px; height:20px; padding:0 4px;
+  border:0; border-radius:10px; background:#e11d48; color:#fff; font:600 11px/20px "JetBrains Mono", ui-monospace, monospace;
+  text-align:center; box-shadow:0 1px 2px rgb(0 0 0 / .25); cursor:pointer; }
+.mk-pin.done { background:#475569; }
+.mk-pin.missing { background:#b91c1c; box-shadow:0 0 0 3px #fecaca; }
+.mk-pin:focus-visible { outline:3px solid #1d4ed8; outline-offset:2px; }
+.mk-comp-hover { outline:2px solid #e11d48 !important; outline-offset:2px !important; cursor:crosshair; }
+body.is-commenting .screen { cursor:crosshair; }

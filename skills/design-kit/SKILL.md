@@ -170,11 +170,16 @@ The export looks like:
 # Wireframe feedback — Auth — v1.0
 > Exported 21/11/2026 09:14 · 2 open items · file wireframes.html
 ## [login] Sign in
-1. **Fix** · desktop · near "Sign in" · position (50%, 61%) — the button should sit flush right
-2. **Question** — why is there no LINE login?
+Component: wf-input · Email · #login-email
+1. **Fix** · desktop · near "Sign in" · position (50%, 61%) · component wf-btn · Sign in — the button should sit flush right
+2. **Question** · component wf-h1 · Sign in — why is there no LINE login?
 ## Diagram: Data model (ER)
 1. **Add** — USER needs a phone field
 ```
+
+**Use the component, not the coordinate.** A comment line carries `component <classes> · <label>` (and the section line lists every component on that screen). Find that component in the current markup by its id, its `data-*` attributes, or its `wf-*`/`mk-*` classes plus label — the class and label survive a layout change, the `position (x%, y%)` does not. Apply the change to every instance the comment names, and check the same component on the 375 frame and the matching `:mock` screen; pins are attached to the element, so a pin at a card corner in the export means the comment was on the card, not the card's contents.
+
+**When a component is gone**, the item reads `Can't find this component · it may have been renamed or removed. The comment is kept.` Look for the same label under a new class or on a parent/child before reporting it back; never silently drop the item, and never invent a replacement component the comment did not name. Legacy coordinate-only items (no `component`) are still valid feedback: use `near "…"` and the position to find the spot, and keep their wording.
 
 Exports made by older, Thai-language engines use the same shape with `**แก้ไข**` (Fix), `**เพิ่ม**` (Add), `**ลบออก**` (Remove), `**คำถาม**` (Question) — treat them identically.
 

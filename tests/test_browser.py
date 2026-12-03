@@ -73,6 +73,108 @@ def keyboard_checks(pg, name):
           'single-select chips allow more than one pressed chip')
 
 
+
+
+def comment_checks(browser, kind, uri):
+    """C1–C4: a comment stores its component, survives a layout change, flags a removed one, and
+    legacy x/y comments still export. The pin must sit on the component at 375 as it does at 1440."""
+    def check(cond, what):
+        if not cond:
+            fail(f'{kind} comments: {what}')
+
+    pg = browser.new_page(viewport={'width': 1440, 'height': 900})
+    pg.set_default_navigation_timeout(60000)
+    pg.route('https://**', lambda route: route.abort())
+    pg.on('pageerror', lambda e, pg=pg: fail(f'JS error on {pg.url}: {e}'))
+    if kind == 'wireframe':
+        goto_ready(pg, f'{uri}/wireframes.html#po-list')
+        pg.wait_for_timeout(1500)
+        if not pg.query_selector('#sg-inner .frame-desktop'):
+            pg.select_option('#screen-select', 'po-list'); pg.wait_for_timeout(500)
+        pg.click('#c-mode')
+        pg.locator('#sg-inner .frame-desktop .wf-h1, #sg-inner .frame-desktop .wf-btn').first.click()
+        pg.wait_for_timeout(300)
+        stored = pg.evaluate("JSON.parse(localStorage.getItem('wf-feedback:'+location.pathname)||'[]')")
+        check(stored and stored[0].get('component', {}).get('classes') == ['wf-h1'] or
+              (stored and 'wf-' in ' '.join(stored[0].get('component', {}).get('classes', []))),
+              'a clicked component is not stored with its wf classes')
+        check('comment' in pg.inner_text('#s-count'), 'the comment count line is missing')
+        pg.click('[data-act=export]'); pg.wait_for_timeout(200)
+        md = pg.input_value('#export-text')
+        check('## [po-list]' in md, 'export lost the ## [id] heading')
+        check('Component:' in md, 'export has no Component line')
+        pg.keyboard.press('Escape')
+        # edit, Done, a layout move that keeps the comment attached, and delete
+        pg.fill('[data-cid] textarea', 'move the button to the top right')
+        check(pg.evaluate("JSON.parse(localStorage.getItem('wf-feedback:'+location.pathname))[0].text") == 'move the button to the top right',
+              'editing the text is not saved')
+        pg.check('[data-cid] [data-c=done]'); pg.wait_for_timeout(200)
+        check(pg.evaluate("JSON.parse(localStorage.getItem('wf-feedback:'+location.pathname))[0].done") is True, 'Done is not saved')
+        check('0 open' in pg.inner_text('#s-count'), 'the count line does not follow Done')
+        pg.uncheck('[data-cid] [data-c=done]')
+        pg.evaluate("""(() => { const s=document.querySelector('#sg-inner .frame-desktop'); const el=s.querySelector('.wf-h1'); if (el) s.appendChild(el); })()""")
+        pg.wait_for_timeout(200)
+        anchored_after_move = pg.evaluate("""(() => { const pin=document.querySelector('#sg-inner .pin'); const el=document.querySelector('#sg-inner .frame-desktop .wf-h1');
+          if(!pin||!el) return false; const a=pin.getBoundingClientRect(), b=el.getBoundingClientRect();
+          return a.left>=b.left-10 && a.right<=b.right+10 && a.bottom>=b.top-10 && a.top<=b.bottom+10; })()""")
+        check(anchored_after_move, 'the pin does not follow the component after it moves')
+        pg.click('[data-cid] [data-c=del]'); pg.wait_for_timeout(200)
+        check(pg.evaluate("JSON.parse(localStorage.getItem('wf-feedback:'+location.pathname)).length") == 0, 'delete did not remove the comment')
+
+        # legacy x/y comment still renders and exports
+        pg.evaluate("""(() => { const k='wf-feedback:'+location.pathname; const a=JSON.parse(localStorage.getItem(k)||'[]');
+          a.push({id:'legacy1',key:'screen:po-list',frame:'desktop',frameIndex:0,x:40,y:30,near:'Legacy',type:'Fix',text:'old pin',done:false,at:new Date().toISOString()});
+          localStorage.setItem(k, JSON.stringify(a)); location.reload(); })()""")
+        pg.wait_for_timeout(1600)
+        check(pg.query_selector('#sg-inner .pin') is not None, 'legacy x/y comment has no pin')
+        pg.click('[data-act=export]'); pg.wait_for_timeout(200)
+        check('position (40%, 30%)' in pg.input_value('#export-text'), 'legacy comment is missing from the export')
+        pg.keyboard.press('Escape')
+        # a component that no longer exists is reported, not dropped
+        pg.evaluate("""(() => { const k='wf-feedback:'+location.pathname; const a=JSON.parse(localStorage.getItem(k)||'[]');
+          const c=a.find(x=>x.component); c.component={tag:'div',classes:['wf-gone'],data:{},label:'gone',selector:'div.gone'};
+          localStorage.setItem(k, JSON.stringify(a)); location.reload(); })()""")
+        pg.wait_for_timeout(1600)
+        check("Can't find this component" in pg.inner_text('#s-comments'), 'a removed component is not flagged in the list')
+        check('cannot find' in pg.inner_text('#s-missing'), 'no missing-component summary line')
+        # the pin follows the component at 375, not the card corner
+        pg.set_viewport_size({'width': 375, 'height': 812}); pg.wait_for_timeout(500)
+        anchored = pg.evaluate("""(() => { const pin=document.querySelector('#sg-inner .pin'); const el=document.querySelector('#sg-inner .frame-desktop .wf-h1');
+          if(!pin||!el) return false; const a=pin.getBoundingClientRect(), b=el.getBoundingClientRect();
+          return a.left>=b.left-10 && a.right<=b.right+10 && a.bottom>=b.top-10 && a.top<=b.bottom+10; })()""")
+        check(anchored, 'the pin is not on its component at 375')
+    else:
+        goto_ready(pg, f'{uri}/mock.html')
+        pg.wait_for_timeout(2200)
+        pg.click('#c-mode')
+        pg.frame_locator('#frame').locator('.screen.active .mk-btn, .screen.active h1').first.click()
+        pg.wait_for_timeout(400)
+        stored = pg.evaluate("JSON.parse(localStorage.getItem('mk-feedback:'+location.pathname)||'[]')")
+        check(bool(stored and stored[0].get('component')), 'mock comment has no component identity')
+        check('comment' in pg.inner_text('#c-count-line'), 'mock comment count line is missing')
+        pg.click('#c-export'); pg.wait_for_timeout(200)
+        md = pg.input_value('#c-export-text')
+        check(':mock]' in md, 'mock export lost the ## [id:mock] heading')
+        check('Component:' in md, 'mock export has no Component line')
+        pg.click('#c-close-export')
+        pg.set_viewport_size({'width': 375, 'height': 812}); pg.wait_for_timeout(700)
+        frame = [f for f in pg.frames if f != pg.main_frame][0]
+        anchored = frame.evaluate("""(() => { const pin=document.querySelector('.mk-pin'); const el=document.querySelector('.screen.active .mk-btn, .screen.active h1');
+          if(!pin||!el) return false; const a=pin.getBoundingClientRect(), b=el.getBoundingClientRect();
+          return a.left>=b.left-10 && a.right<=b.right+10 && a.bottom>=b.top-10 && a.top<=b.bottom+10; })()""")
+        check(anchored, 'the mock pin is not on its component at 375')
+    pg.close()
+
+
+
+
+def goto_ready(pg, url):
+    """file:// pages finish before Playwright attaches its load listener when resources are blocked;
+    commit + a readyState wait is stable and still waits for the engine script to run."""
+    pg.goto(url, wait_until='commit')
+    pg.wait_for_function("document.readyState !== 'loading'")
+
+
 def main():
     try:
         from playwright.sync_api import sync_playwright
@@ -85,7 +187,10 @@ def main():
 
         def page(width=1440, height=900, theme=None):
             pg = browser.new_page(viewport={'width': width, 'height': height})
+            pg.set_default_navigation_timeout(60000)
             pg.on('pageerror', lambda e, pg=pg: fail(f'JS error on {pg.url}: {e}'))
+            # The icon CDN is not needed for layout or contrast and can hang on a slow network.
+            pg.route('https://**', lambda route: route.abort())
             if theme:
                 pg.add_init_script(f"localStorage.setItem('mk-theme', {theme!r})")
             return pg
@@ -93,9 +198,11 @@ def main():
         for name, root in PROJECTS.items():
             uri = root.resolve().as_uri()
 
+            comment_checks(browser, name, uri)
+
             # Wireframes: loads, Components page lists the kit
             pg = page()
-            pg.goto(f'{uri}/wireframes.html#components')
+            goto_ready(pg, f'{uri}/wireframes.html#components')
             pg.wait_for_timeout(2000)
             n = pg.evaluate("document.querySelectorAll('#components .cp-item').length")
             if n < 30:
@@ -104,7 +211,7 @@ def main():
 
             # Mock shell: state switcher shows exactly one variant per state
             pg = page()
-            pg.goto(f'{uri}/mock.html')
+            goto_ready(pg, f'{uri}/mock.html')
             pg.wait_for_timeout(2500)
             frame = pg.frame_locator('#frame')
             screens = pg.evaluate("[...document.querySelectorAll('#screens > .screen')].map(s => s.id)")
@@ -129,7 +236,7 @@ def main():
 
             # Keyboard: WAI-ARIA patterns wired by the engine (component gallery on the design-system page)
             pg = page()
-            pg.goto(f'{uri}/mock.html?frame=1#design-system:mock')
+            goto_ready(pg, f'{uri}/mock.html?frame=1#design-system:mock')
             pg.wait_for_timeout(2000)
             keyboard_checks(pg, name)
             pg.close()
@@ -138,7 +245,7 @@ def main():
             for theme in themes:
                 for width, label in ((1440, 'desktop'), (390, 'mobile')):
                     pg = page(width, 844, theme)
-                    pg.goto(f'{uri}/mock.html?frame=1')
+                    goto_ready(pg, f'{uri}/mock.html?frame=1')
                     pg.wait_for_timeout(1500)
                     for sid in screens:
                         pg.evaluate(f"showScreen('{sid}')")
