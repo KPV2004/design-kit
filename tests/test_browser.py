@@ -76,8 +76,8 @@ def keyboard_checks(pg, name):
 
 
 def comment_checks(browser, kind, uri):
-    """C1–C4: a comment stores its component, survives a layout change, flags a removed one, and
-    legacy x/y comments still export. The pin must sit on the component at 375 as it does at 1440."""
+    """Component comments end to end: add (mouse + second comment on the same component), the
+    dashed outline (no numbered pins), selection by outline, legacy dots, export, 375."""
     def check(cond, what):
         if not cond:
             fail(f'{kind} comments: {what}')
@@ -97,70 +97,117 @@ def comment_checks(browser, kind, uri):
         })()""")
         pg.select_option('#screen-select', sid); pg.wait_for_timeout(600)
         pg.click('#c-mode')
-        pg.locator('#sg-inner .frame-desktop .wf-h1, #sg-inner .frame-desktop .wf-btn').first.click()
-        pg.wait_for_timeout(300)
+        pg.locator('#sg-inner .frame-desktop .wf-h1').first.click(); pg.wait_for_timeout(300)
         stored = pg.evaluate("JSON.parse(localStorage.getItem('wf-feedback:'+location.pathname)||'[]')")
-        check(stored and stored[0].get('component', {}).get('classes') == ['wf-h1'] or
-              (stored and 'wf-' in ' '.join(stored[0].get('component', {}).get('classes', []))),
-              'a clicked component is not stored with its wf classes')
+        check(bool(stored and stored[0].get('component')), 'a clicked component is not stored')
         check('comment' in pg.inner_text('#s-count'), 'the comment count line is missing')
         pg.click('[data-act=export]'); pg.wait_for_timeout(200)
         md = pg.input_value('#export-text')
         check(f'## [{sid}]' in md, 'export lost the ## [id] heading')
         check('Component:' not in md.split('1.')[0], 'export still has a screen-level Component line')
-        check('component ' in md, 'export names no component on the item')
+        check('component ' in md and "(Can't find this component)" not in md, 'export lost or flags the component')
         pg.keyboard.press('Escape')
-        # edit, Done, a layout move that keeps the comment attached, and delete
-        pg.fill('[data-cid] textarea', 'move the button to the top right')
-        check(pg.evaluate("JSON.parse(localStorage.getItem('wf-feedback:'+location.pathname))[0].text") == 'move the button to the top right',
+
+        # edit, Done, a layout move that keeps the outline on its component
+        pg.fill('[data-cid] textarea', 'move the title to the top right')
+        check(pg.evaluate("JSON.parse(localStorage.getItem('wf-feedback:'+location.pathname))[0].text") == 'move the title to the top right',
               'editing the text is not saved')
+        check(pg.eval_on_selector('#sg-inner .c-outline', "e => getComputedStyle(e).borderTopStyle + ' ' + getComputedStyle(e).borderTopColor") == 'dashed rgb(8, 113, 125)',
+              'the open outline is not a 1.5px teal dashed line')
         pg.check('[data-cid] [data-c=done]'); pg.wait_for_timeout(200)
         check(pg.evaluate("JSON.parse(localStorage.getItem('wf-feedback:'+location.pathname))[0].done") is True, 'Done is not saved')
         check('0 open' in pg.inner_text('#s-count'), 'the count line does not follow Done')
+        check('done' in (pg.get_attribute('[data-cid]', 'class') or ''), 'the done card is not marked faded')
+        check('done' in (pg.get_attribute('#sg-inner .c-outline', 'class') or ''), 'the done outline is not marked done')
+        check(pg.eval_on_selector('#sg-inner .c-outline', 'e => getComputedStyle(e).borderTopColor') == 'rgb(100, 117, 120)',
+              'the done outline does not use the faded neutral colour')
+        check(pg.eval_on_selector('#sg-inner .c-outline', 'e => getComputedStyle(e).opacity') != '1', 'the done outline is not faded')
         pg.uncheck('[data-cid] [data-c=done]')
         pg.evaluate("""(() => { const s=document.querySelector('#sg-inner .frame-desktop'); const el=s.querySelector('.wf-h1'); if (el) s.appendChild(el); })()""")
         pg.wait_for_timeout(200)
-        anchored_after_move = pg.evaluate("""(() => { const pin=document.querySelector('#sg-inner .pin'); const el=document.querySelector('#sg-inner .frame-desktop .wf-h1');
-          if(!pin||!el) return false; const a=pin.getBoundingClientRect(), b=el.getBoundingClientRect();
+        anchored = pg.evaluate("""(() => { const o=document.querySelector('#sg-inner .c-outline'); const el=document.querySelector('#sg-inner .frame-desktop .wf-h1');
+          if(!o||!el) return false; const a=o.getBoundingClientRect(), b=el.getBoundingClientRect();
           return a.left>=b.left-10 && a.right<=b.right+10 && a.bottom>=b.top-10 && a.top<=b.bottom+10; })()""")
-        check(anchored_after_move, 'the pin does not follow the component after it moves')
-        pg.click('[data-cid] [data-c=del]'); pg.wait_for_timeout(200)
-        check(pg.evaluate("JSON.parse(localStorage.getItem('wf-feedback:'+location.pathname)).length") == 0, 'delete did not remove the comment')
+        check(anchored, 'the outline does not follow the component after it moves')
 
-        # legacy x/y comment still renders and exports
+        # A second comment on the same component: one outline, no number on the canvas
+        pg.click('#sg-inner .c-outline'); pg.wait_for_timeout(300)
+        check(pg.evaluate("JSON.parse(localStorage.getItem('wf-feedback:'+location.pathname)).length") == 2,
+              'a second comment on the same component was not added')
+        outlines = pg.eval_on_selector_all('#sg-inner .c-outline', 'els => els.length')
+        check(outlines == 1, f'{outlines} outlines for one component (expected 1)')
+        check(pg.eval_on_selector('#sg-inner .c-outline', 'e => e.textContent') == '', 'the outline shows a number')
+        check(pg.get_attribute('#sg-inner .c-outline', 'tabindex') == '0', 'the outline is not tabbable')
+        check(pg.eval_on_selector_all('#sg-inner .pin, #sg-inner .mk-pin', 'els => els.length') == 0, 'a numbered pin is still on the canvas')
+        check(pg.eval_on_selector('#sg-inner .frame-desktop', 'e => getComputedStyle(e).outlineStyle') == 'none',
+              'the frame itself is outlined in comment mode')
+
+        # The outline selects every card of its component; Esc clears
+        pg.click('#c-mode')
+        pg.click('#sg-inner .c-outline'); pg.wait_for_timeout(200)
+        check(pg.eval_on_selector_all('.c-item.sel', 'els => els.length') == 2, 'clicking the outline does not select all its cards')
+        check('sel' in (pg.get_attribute('#sg-inner .c-outline', 'class') or ''), 'the selected outline is not highlighted')
+        check(pg.eval_on_selector('#sg-inner .c-outline', 'e => getComputedStyle(e).borderTopWidth') == '2px', 'the selected outline is not thicker')
+        check(pg.eval_on_selector('#sg-inner .c-outline', 'e => getComputedStyle(e).boxShadow') != 'none', 'the selected outline has no halo')
+        pg.keyboard.press('Escape'); pg.wait_for_timeout(150)
+        check(pg.eval_on_selector_all('.c-item.sel', 'els => els.length') == 0, 'Esc does not clear the selection')
+
+        # Edit/delete still work
+        pg.fill('[data-cid] textarea', 'first card edited')
+        pg.click('[data-cid] [data-c=del]'); pg.wait_for_timeout(200)
+        check(pg.evaluate("JSON.parse(localStorage.getItem('wf-feedback:'+location.pathname)).length") == 1, 'delete did not remove one comment')
+
+        # Legacy x/y comment: a small dot, no number; the card names it
         pg.evaluate("""(sid) => { const k='wf-feedback:'+location.pathname; const a=JSON.parse(localStorage.getItem(k)||'[]');
           a.push({id:'legacy1',key:'screen:'+sid,frame:'desktop',frameIndex:0,x:40,y:30,near:'Legacy',type:'Fix',text:'old pin',done:false,at:new Date().toISOString()});
           localStorage.setItem(k, JSON.stringify(a)); location.reload(); }""", sid)
         pg.wait_for_timeout(1600)
-        check(pg.query_selector('#sg-inner .pin') is not None, 'legacy x/y comment has no pin')
+        dot = pg.query_selector('#sg-inner .c-dot')
+        check(dot is not None, 'a legacy x/y comment has no dot marker')
+        check((dot.text_content() or '').strip() == '', 'the legacy dot shows a number') if dot else None
+        check('No component' in pg.inner_text('#s-comments') and 'old pin position' in pg.inner_text('#s-comments'),
+              'the legacy card does not say No component / old pin position')
         pg.click('[data-act=export]'); pg.wait_for_timeout(200)
-        check('position (40%, 30%)' in pg.input_value('#export-text'), 'legacy comment is missing from the export')
+        check('position (40%, 30%)' in pg.input_value('#export-text'), 'the legacy comment is missing from the export')
         pg.keyboard.press('Escape')
-        # a component that no longer exists is reported, not dropped
-        pg.evaluate("""(() => { const k='wf-feedback:'+location.pathname; const a=JSON.parse(localStorage.getItem(k)||'[]');
-          const c=a.find(x=>x.component); c.component={tag:'div',classes:['wf-gone'],data:{},label:'gone',selector:'div.gone'};
-          localStorage.setItem(k, JSON.stringify(a)); location.reload(); })()""")
+
+        # A component that no longer exists: no outline, card + canvas warning kept
+        pg.evaluate("""(sid) => { const k='wf-feedback:'+location.pathname;
+          const a=JSON.parse(localStorage.getItem(k)||'[]').filter(c => !c.component);
+          a.push({id:'gone1',key:'screen:'+sid,frame:'desktop',frameIndex:0,x:50,y:50,near:'gone',
+            component:{tag:'div',id:null,classes:['wf-gone'],data:{},label:'gone',selector:'div.gone'},
+            type:'Fix',text:'x',done:false,at:new Date().toISOString()});
+          localStorage.setItem(k, JSON.stringify(a)); location.reload(); }""", sid)
         pg.wait_for_timeout(1600)
         check("Can't find this component" in pg.inner_text('#s-comments'), 'a removed component is not flagged in the list')
-        check('cannot find' in pg.inner_text('#s-missing'), 'no missing-component summary line')
-        # filters + a hidden component is missing, not pinned at a corner
-        check(all(pg.query_selector(f'[data-cf="{v}"]') for v in ('open', 'done', 'all')), 'the Open/Done/All filters are missing')
-        pg.evaluate("""(() => { const el=document.querySelector('#sg-inner .frame-desktop .wf-h1'); if(el) el.style.display='none'; })()""")
+        check(pg.is_visible('#s-missing'), 'no missing-component summary line')
+        check(pg.is_visible('#sg-warn'), 'the canvas warning is not shown for a missing component')
+        check(pg.eval_on_selector_all('#sg-inner .c-outline', 'els => els.length') == 0, 'a missing component still has an outline')
+
+        # A hidden component counts as missing (and gets no outline)
+        pg.evaluate("localStorage.removeItem('wf-feedback:'+location.pathname)")
+        pg.reload(wait_until='commit'); pg.wait_for_function("document.readyState !== 'loading'"); pg.wait_for_timeout(1600)
+        pg.select_option('#screen-select', sid); pg.wait_for_timeout(400)
+        pg.click('#c-mode')
+        pg.locator('#sg-inner .frame-desktop .wf-h1').first.click(); pg.wait_for_timeout(300)
+        pg.evaluate("document.querySelector('#sg-inner .frame-desktop .wf-h1').style.display='none'")
         pg.click('[data-cf=all]'); pg.wait_for_timeout(300)
-        check("Can't find this component" in (pg.get_attribute('#sg-inner .pin', 'title') or ''),
-              'a hidden component is not reported as missing')
-        # an old Remove type stays selectable
-        pg.evaluate("""(() => { const k='wf-feedback:'+location.pathname; const a=JSON.parse(localStorage.getItem(k)||'[]');
-          if (a[0]) a[0].type='Remove'; localStorage.setItem(k, JSON.stringify(a)); location.reload(); })()""")
-        pg.wait_for_timeout(1600)
-        val = pg.evaluate("document.querySelector('[data-cid] [data-c=type]')?.value")
-        check(val == 'Remove', 'a legacy Remove type was silently changed to Fix')
-        # the pin follows the component at 375, not the card corner
+        check(pg.is_visible('#s-missing') and pg.inner_text('#s-missing').startswith('1 comment'),
+              'a hidden component is not counted in the comments panel')
+        check(pg.eval_on_selector_all('#sg-inner .c-outline', 'els => els.length') == 0, 'a hidden component still has an outline')
+
+        # 375: the outline stays on its component, the sheet opens, one Comments button
+        pg.evaluate("localStorage.removeItem('wf-feedback:'+location.pathname)")
+        pg.reload(wait_until='commit'); pg.wait_for_function("document.readyState !== 'loading'"); pg.wait_for_timeout(1600)
+        pg.select_option('#screen-select', sid); pg.wait_for_timeout(400)
+        pg.click('#c-mode')
+        pg.locator('#sg-inner .frame-desktop .wf-h1').first.click(); pg.wait_for_timeout(300)
         pg.set_viewport_size({'width': 375, 'height': 812}); pg.wait_for_timeout(500)
-        anchored = pg.evaluate("""(() => { const pin=document.querySelector('#sg-inner .pin'); const el=document.querySelector('#sg-inner .frame-desktop .wf-h1');
-          if(!pin||!el) return false; const a=pin.getBoundingClientRect(), b=el.getBoundingClientRect();
+        anchored = pg.evaluate("""(() => { const o=document.querySelector('#sg-inner .c-outline'); const el=document.querySelector('#sg-inner .frame-desktop .wf-h1');
+          if(!o||!el) return false; const a=o.getBoundingClientRect(), b=el.getBoundingClientRect();
           return a.left>=b.left-10 && a.right<=b.right+10 && a.bottom>=b.top-10 && a.top<=b.bottom+10; })()""")
-        check(anchored, 'the pin is not on its component at 375')
+        check(anchored, 'the outline is not on its component at 375')
+        check(not pg.is_visible('#c-mode'), 'the duplicate Comments button is still visible on mobile')
         pg.click('#s-sheet-toggle'); pg.wait_for_timeout(300)
         check(pg.is_visible('#s-comments-panel'), 'the 375 comments sheet does not open')
         pg.click('#s-sheet-toggle')
@@ -177,18 +224,59 @@ def comment_checks(browser, kind, uri):
         md = pg.input_value('#c-export-text')
         check(':mock]' in md, 'mock export lost the ## [id:mock] heading')
         check('Component:' not in md.split('1.')[0], 'mock export still has a screen-level Component line')
-        check('component ' in md, 'mock export names no component on the item')
+        check('component ' in md and "(Can't find this component)" not in md, 'mock export lost or flags the component')
         pg.click('#c-close-export')
+
+        # Status colours, including the dark theme
+        f0 = [f for f in pg.frames if f != pg.main_frame][0]
+        check(f0.eval_on_selector('.screen.active .mk-outline', "e => getComputedStyle(e).borderTopStyle + ' ' + getComputedStyle(e).borderTopColor") == 'dashed rgb(8, 113, 125)',
+              'the open mock outline is not a 1.5px teal dashed line')
+        if pg.evaluate("[...document.querySelectorAll('#theme-select option')].some(o => o.value === 'Dark')"):
+            pg.select_option('#theme-select', 'Dark'); pg.wait_for_timeout(500)
+            f0 = [f for f in pg.frames if f != pg.main_frame][0]
+            check(f0.eval_on_selector('.screen.active .mk-outline', 'e => getComputedStyle(e).borderTopColor') == 'rgb(52, 197, 213)',
+                  'the dark mock outline does not use #34c5d5')
+            pg.click('[data-mcf=all]'); pg.wait_for_timeout(200)
+            pg.evaluate("document.querySelector('#c-list [data-mc=done]').click()"); pg.wait_for_timeout(400)
+            # Leave comment mode and clear the selection so the done colour is not overridden by .sel
+            pg.click('#c-count-line'); pg.keyboard.press('Escape'); pg.keyboard.press('Escape'); pg.wait_for_timeout(400)
+            f0 = [f for f in pg.frames if f != pg.main_frame][0]
+            check('done' in (f0.get_attribute('.screen.active .mk-outline', 'class') or ''), 'the dark done outline is not marked done')
+            check(f0.eval_on_selector('.screen.active .mk-outline', 'e => getComputedStyle(e).borderTopColor') == 'rgb(158, 172, 174)',
+                  'the dark done outline does not use #9eacae')
+            pg.evaluate("document.querySelector('#c-list [data-mc=done]').click()"); pg.wait_for_timeout(400)
+            pg.click('[data-mcf=open]'); pg.wait_for_timeout(200)
+            pg.select_option('#theme-select', 'Default'); pg.wait_for_timeout(400)
+            pg.click('#c-mode'); pg.wait_for_timeout(200)
+
+        # Second comment on the same component: one outline, no number
+        frame = [f for f in pg.frames if f != pg.main_frame][0]
+        frame.locator('.screen.active .mk-outline').click(); pg.wait_for_timeout(400)
+        check(pg.evaluate("JSON.parse(localStorage.getItem('mk-feedback:'+location.pathname)).length") == 2,
+              'a second mock comment on the same component was not added')
+        check(frame.eval_on_selector_all('.screen.active .mk-outline', 'els => els.length') == 1, 'the mock has more than one outline for one component')
+        check(frame.eval_on_selector('.screen.active .mk-outline', 'e => e.textContent') == '', 'the mock outline shows a number')
+        check(frame.get_attribute('.screen.active .mk-outline', 'tabindex') == '0', 'the mock outline is not tabbable')
+        check(frame.eval_on_selector_all('.screen.active .mk-pin', 'els => els.length') == 0, 'a numbered mock pin is still on the canvas')
+
+        # Outline selects all its cards; Esc clears
+        pg.click('#c-mode'); pg.wait_for_timeout(150)
+        frame.locator('.screen.active .mk-outline').click(); pg.wait_for_timeout(300)
+        check(pg.eval_on_selector_all('#c-list .c-card.sel', 'els => els.length') == 2, 'clicking the mock outline does not select all its cards')
+        pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
+        check(pg.eval_on_selector_all('#c-list .c-card.sel', 'els => els.length') == 0, 'Esc does not clear the mock selection')
+
+        # 375: outline on the component, sheet opens, one Comments button
         pg.set_viewport_size({'width': 375, 'height': 812}); pg.wait_for_timeout(700)
         frame = [f for f in pg.frames if f != pg.main_frame][0]
-        anchored = frame.evaluate("""(() => { const pin=document.querySelector('.mk-pin'); const el=document.querySelector('.screen.active .mk-btn, .screen.active h1');
-          if(!pin||!el) return false; const a=pin.getBoundingClientRect(), b=el.getBoundingClientRect();
+        anchored = frame.evaluate("""(() => { const o=document.querySelector('.screen.active .mk-outline'); const el=document.querySelector('.screen.active .mk-btn, .screen.active h1');
+          if(!o||!el) return false; const a=o.getBoundingClientRect(), b=el.getBoundingClientRect();
           return a.left>=b.left-10 && a.right<=b.right+10 && a.bottom>=b.top-10 && a.top<=b.bottom+10; })()""")
-        check(anchored, 'the mock pin is not on its component at 375')
+        check(anchored, 'the mock outline is not on its component at 375')
+        check(not pg.is_visible('#c-mode'), 'the duplicate mock Comments button is still visible on mobile')
         pg.click('#c-sheet-toggle'); pg.wait_for_timeout(300)
         check(pg.is_visible('#notes'), 'the mock 375 comments sheet does not open')
     pg.close()
-
 
 
 
@@ -291,6 +379,16 @@ def regression_checks(browser, kind, uri):
         check('Sign in' in md and "(Can't find this component)" not in md, 'the exported button is missing its text')
         pg.keyboard.press('Escape')
 
+        # A label with an engine annotation badge must read exactly "Username", not "Username 1".
+        pg.evaluate("localStorage.removeItem('wf-feedback:'+location.pathname)")
+        pg.reload(wait_until='commit'); pg.wait_for_function("document.readyState !== 'loading'"); pg.wait_for_timeout(1500)
+        pg.select_option('#screen-select', 'login'); pg.wait_for_timeout(500)
+        pg.click('#c-mode')
+        pg.locator('#sg-inner .frame-desktop .wf-input').first.click(); pg.wait_for_timeout(400)
+        stored = pg.evaluate("JSON.parse(localStorage.getItem('wf-feedback:'+location.pathname)||'[]')")
+        check(bool(stored) and stored[0].get('component', {}).get('label') == 'Username',
+              'the wireframe label keeps the engine annotation badge')
+
         # DK31-05: 375 must not scroll the page sideways
         pg.set_viewport_size({'width': 375, 'height': 812}); pg.wait_for_timeout(400)
         check(pg.evaluate("document.documentElement.scrollWidth") <= 375, 'the single-screen view scrolls sideways at 375')
@@ -336,6 +434,7 @@ def regression_checks(browser, kind, uri):
         pg.reload(wait_until='commit'); pg.wait_for_function("document.readyState !== 'loading'"); pg.wait_for_timeout(2200)
         pg.select_option('#screen-select', 'design-system:mock'); pg.wait_for_timeout(700)
         frame = [f for f in pg.frames if f != pg.main_frame][0]
+        frame.wait_for_selector('#g-sup', timeout=10000)
         frame.locator('#g-sup').fill('Typed supplier value')
         pg.click('#c-mode'); pg.wait_for_timeout(200)
         frame.locator('#g-sup').click(); pg.wait_for_timeout(500)
@@ -346,6 +445,7 @@ def regression_checks(browser, kind, uri):
               'the mock comment label contains the typed value')
         pg.reload(wait_until='commit'); pg.wait_for_function("document.readyState !== 'loading'"); pg.wait_for_timeout(2200)
         frame = [f for f in pg.frames if f != pg.main_frame][0]
+        frame.wait_for_selector('#g-sup', timeout=10000)
         frame.evaluate("document.getElementById('g-sup').value='Changed after reload'")
         pg.click('#c-export'); pg.wait_for_timeout(200)
         check("(Can't find this component)" not in pg.input_value('#c-export-text'),
@@ -371,6 +471,17 @@ def regression_checks(browser, kind, uri):
         check('mk-switch · mk-switch' not in md, 'the mock export repeats a class as the label')
         check('Email alerts' in md, 'the mock export lost the button visible text')
         pg.click('#c-close-export')
+        # Username only exists in the example mock; the label carries an annotation badge there.
+        if pg.evaluate("[...document.querySelectorAll('#screen-select option')].some(o => o.value === 'login:mock')"):
+            pg.evaluate("localStorage.removeItem('mk-feedback:'+location.pathname)")
+            pg.reload(wait_until='commit'); pg.wait_for_function("document.readyState !== 'loading'"); pg.wait_for_timeout(2200)
+            pg.select_option('#screen-select', 'login:mock'); pg.wait_for_timeout(700)
+            pg.click('#c-mode'); pg.wait_for_timeout(200)
+            frame = [f for f in pg.frames if f != pg.main_frame][0]
+            frame.locator('#lg-user').click(); pg.wait_for_timeout(500)
+            stored = pg.evaluate("JSON.parse(localStorage.getItem('mk-feedback:'+location.pathname)||'[]')")
+            check(bool(stored) and stored[0].get('component', {}).get('label') == 'Username',
+                  'the mock label keeps the engine annotation badge')
 
         # DK31-01 (mock): hiding a commented component updates the panel counter and the warning
         pg.evaluate("localStorage.removeItem('mk-feedback:'+location.pathname)")

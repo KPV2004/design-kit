@@ -189,7 +189,7 @@
     const ids = tpls.map(t => t.id);
     const tplById = id => tpls.find(t => t.id === id);
     const diagrams = [...document.querySelectorAll('script.diagram')].map(s => ({ title: s.dataset.title, def: s.textContent.trim() }));
-    let current = null, currentDiagram = null, commentMode = false, selCid = null;
+    let current = null, currentDiagram = null, commentMode = false, selectedIds = new Set(), hoverIds = new Set();
     $('tb-title').textContent = `${cfg.app} wireframes v${cfg.version}`;
     document.title = `${cfg.app} — Wireframes v${cfg.version}`;
     const setTbh = () => document.documentElement.style.setProperty('--tbh', $('tb').offsetHeight + 'px');
@@ -317,6 +317,16 @@
      * aria-label → aria-labelledby → <label for> / wrapping label → placeholder →
      * the nearest .wf-label / .mk-label → '' (callers fall back to the class).
      */
+    // Read only the designer's words: pins, annotation badges and other engine chrome inside a
+    // label must not leak into the comment ("Username 1" -> "Username").
+    const LABEL_STRIP = '.anno, .pin, .pin-tag, .mk-pin, .mk-pin-layer, [data-cid], [data-mcid], [data-engine], [aria-hidden="true"]';
+    function labelText(node) {
+      if (!node) return '';
+      const copy = node.cloneNode(true);
+      copy.querySelectorAll(LABEL_STRIP).forEach(n => n.remove());
+      return (copy.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    }
+
     function fieldLabel(el) {
       const doc = el.ownerDocument || document;
       const clean = s => (s || '').replace(/\s+/g, ' ').trim().slice(0, 60);
@@ -324,21 +334,21 @@
       if (aria) return aria;
       const refs = (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean);
       if (refs.length) {
-        const text = clean(refs.map(id => doc.getElementById(id)?.textContent || '').join(' '));
+        const text = clean(refs.map(id => labelText(doc.getElementById(id))).join(' '));
         if (text) return text;
       }
       if (el.id) {
         const lab = doc.querySelector(`label[for="${CSS.escape(el.id)}"]`);
-        if (lab) { const t = clean(lab.textContent); if (t) return t; }
+        if (lab) { const t = labelText(lab); if (t) return t; }
       }
       const wrap = el.closest('label');
-      if (wrap) { const t = clean(wrap.textContent); if (t) return t; }
+      if (wrap) { const t = labelText(wrap); if (t) return t; }
       const ph = clean(el.getAttribute('placeholder'));
       if (ph) return ph;
       let scope = el;
       for (let i = 0; scope && i < 4; i++, scope = scope.parentElement) {
         const lab = scope.parentElement?.querySelector(':scope > .wf-label, :scope > .mk-label');
-        if (lab) { const t = clean(lab.textContent); if (t) return t; }
+        if (lab) { const t = labelText(lab); if (t) return t; }
       }
       return '';
     }
@@ -348,7 +358,7 @@
     function componentLabel(el) {
       const clean = s => (s || '').replace(/\s+/g, ' ').trim().slice(0, 60);
       if (el.matches?.(VISIBLE_TEXT_SEL)) {
-        const text = clean(el.innerText || el.textContent);
+        const text = labelText(el);
         if (text) return text;
         return clean(el.getAttribute('aria-label'));
       }
@@ -437,23 +447,33 @@
     /** The export line: Component: wf-input · Channel name · #c-name. */
     const componentLine = comp => !comp ? '' : `${compName(comp)}${comp.label && comp.label !== compName(comp) ? ' · ' + comp.label : ''}${comp.id ? ' · #' + comp.id : ''}`;
 
-    /** Pins are placed on the component itself, so the same comment works on desktop and on 375. */
-    function pinPosition(c, frame) {
-      const el = resolveComponent(c.component, frame);
-      if (!el) return c.x != null && c.y != null ? { x: c.x, y: c.y, missing: true } : { x: 50, y: 50, missing: true };
-      const fr = frame.getBoundingClientRect(), r = el.getBoundingClientRect();
-      // A hidden component (display:none, a frame hidden by the device filter) has an empty rect;
-      // that is a missing point, not the corner of the frame.
-      if (r.width === 0 || r.height === 0 || fr.width === 0 || fr.height === 0) {
-        return c.x != null && c.y != null ? { x: c.x, y: c.y, missing: true } : { x: 50, y: 50, missing: true };
+    const MARKS = '#sg-inner .c-outline, #sg-inner .c-dot';
+    function selectGroup(ids) {
+      selectedIds = new Set(ids);
+      highlight();
+      if (ids[0] && matchMedia('(max-width: 700px)').matches && !document.body.classList.contains('sheet-open')) {
+        document.body.classList.add('sheet-open');
+        $('s-sheet-toggle').setAttribute('aria-pressed', 'true');
       }
-      return { x: +(((r.left + r.width / 2) - fr.left) / fr.width * 100).toFixed(1), y: +(((r.top + r.height / 2) - fr.top) / fr.height * 100).toFixed(1), missing: false };
+      if (ids[0]) cardFor(ids[0])?.scrollIntoView({ block: 'center' });
+    }
+    /** The outline sits 5px outside the component so it never covers its content. */
+    function outlineRect(el, frame) {
+      const fr = frame.getBoundingClientRect(), r = el.getBoundingClientRect();
+      if (!fr.width || !fr.height || !r.width || !r.height) return null;
+      const pad = 5;
+      return {
+        x: +(((r.left - fr.left - pad) / fr.width) * 100).toFixed(2),
+        y: +(((r.top - fr.top - pad) / fr.height) * 100).toFixed(2),
+        w: +(((r.width + pad * 2) / fr.width) * 100).toFixed(2),
+        h: +(((r.height + pad * 2) / fr.height) * 100).toFixed(2),
+      };
     }
 
     function newComment(extra) {
       const key = keyOf(); if (!key) return;
       const c = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), key, type: 'Fix', text: '', done: false, at: new Date().toISOString(), ...extra };
-      comments.push(c); selCid = c.id; save(); refreshComments();
+      comments.push(c); selectedIds = new Set([c.id]); save(); refreshComments();
       setTimeout(() => cardFor(c.id)?.querySelector('textarea')?.focus(), 0);
     }
     function nearText(el) {
@@ -468,11 +488,12 @@
       return `${d.getDate()} ${mon} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
     };
     function commentHTML(c, n) {
-      const where = c.frame ? `${c.frame} · near "${c.near || '-'}"` : 'Whole page';
-      const frame = c.frameIndex != null ? framesInStage()[c.frameIndex] : null;
+      const where = c.component
+        ? (c.frame ? `${c.frame} · near "${c.near || '-'}"` : 'Whole page')
+        : (current ? 'No component · old pin position' : 'Whole page');
       const missing = Boolean(c.component) && c.missing === true;
       const chip = c.component ? componentChip(c.component) : '';
-      return `<div class="c-item border rounded p-2 space-y-1 ${c.id === selCid ? 'sel' : ''} ${missing ? 'lost' : ''}" data-cid="${c.id}">
+      return `<div class="c-item border rounded p-2 space-y-1 ${selectedIds.has(c.id) ? 'sel' : ''} ${missing ? 'lost' : ''} ${c.done ? 'done' : ''}" data-cid="${c.id}">
         <div class="flex items-center gap-2 text-xs"><span class="pin-tag ${c.done ? 'done' : ''}">${n}</span>
           <span class="text-slate-500 truncate" title="${esc(where)}">${esc(where)}</span>
           <time class="ml-auto text-slate-400" datetime="${esc(c.at || '')}">${esc(fmtAt(c.at))}</time>
@@ -488,8 +509,12 @@
       </div>`;
     }
     function highlight() {
-      document.querySelectorAll('.c-item').forEach(e => e.classList.toggle('sel', e.dataset.cid === selCid));
-      document.querySelectorAll('.pin').forEach(e => e.classList.toggle('sel', e.dataset.cid === selCid));
+      document.querySelectorAll('.c-item').forEach(e => e.classList.toggle('sel', selectedIds.has(e.dataset.cid)));
+      document.querySelectorAll(MARKS).forEach(e => {
+        const ids = (e.dataset.ids || '').split(',').filter(Boolean);
+        e.classList.toggle('sel', ids.some(id => selectedIds.has(id)));
+        e.classList.toggle('hot', ids.some(id => hoverIds.has(id)));
+      });
     }
     document.addEventListener('click', e => {
       const f = e.target.closest('[data-cf]');
@@ -523,14 +548,17 @@
       }
       wrap.querySelectorAll('[data-cid]').forEach(el => {
         const c = comments.find(x => x.id === el.dataset.cid);
-        el.addEventListener('focusin', () => { if (selCid !== c.id) { selCid = c.id; highlight(); } });
+        el.addEventListener('mouseenter', () => { hoverIds = new Set([c.id]); highlight(); });
+        el.addEventListener('mouseleave', () => { hoverIds = new Set(); highlight(); });
+        el.addEventListener('focusin', () => { selectedIds = new Set([c.id]); hoverIds = new Set([c.id]); highlight(); });
+        el.addEventListener('focusout', () => { hoverIds = new Set(); highlight(); });
         el.querySelector('[data-c=text]').oninput = e => { c.text = e.target.value; save(); };
         el.querySelector('[data-c=type]').onchange = e => { c.type = e.target.value; save(); };
         el.querySelector('[data-c=done]').onchange = e => { c.done = e.target.checked; save(); refreshComments(); };
-        el.querySelector('[data-c=del]').onclick = () => { comments = comments.filter(x => x.id !== c.id); save(); refreshComments(); };
+        el.querySelector('[data-c=del]').onclick = () => { comments = comments.filter(x => x.id !== c.id); selectedIds.delete(c.id); save(); refreshComments(); };
         el.querySelector('[data-c=open]').onclick = () => {
-          selCid = c.id; highlight();
-          document.querySelector('#sg-inner .pin[data-cid="' + c.id + '"]')?.scrollIntoView({ block: 'center' });
+          selectedIds = new Set([c.id]); highlight();
+          [...document.querySelectorAll(MARKS)].find(m => (m.dataset.ids || '').split(',').includes(c.id))?.scrollIntoView({ block: 'center' });
           cardFor(c.id)?.querySelector('textarea')?.focus();
         };
         el.querySelector('[data-c=copy]').onclick = async e => {
@@ -539,39 +567,70 @@
           btn.textContent = 'Copied'; setTimeout(() => btn.textContent = 'Copy text', 1200);
         };
       });
-      if (current) renderPins();
+      if (current) renderMarks();
     }
-    // Hidden (filtered) frames stay in the DOM, so pin frameIndex values remain stable
+    // Hidden (filtered) frames stay in the DOM, so frameIndex values remain stable
     const framesInStage = () => [...document.querySelectorAll('#sg-inner ' + FRAMES.split(',').join(', #sg-inner '))];
-    function renderPins() {
-      document.querySelectorAll('#sg-inner .pin').forEach(p => p.remove());
+    /** One dashed outline per component (all its comments share it); no numbers on the canvas. */
+    function renderMarks() {
+      document.querySelectorAll(MARKS).forEach(n => n.remove());
       const frames = framesInStage();
-      listFor('screen:' + current).forEach((c, i) => {
+      const all = listFor('screen:' + current);
+      const num = id => all.findIndex(x => x.id === id) + 1;
+      const groups = new Map();
+      all.forEach(c => {
         if (c.frameIndex == null || !frames[c.frameIndex]) return;
         const frame = frames[c.frameIndex];
-        const pin = document.createElement('button');
-        const pos = c.component ? pinPosition(c, frame) : { x: c.x, y: c.y, missing: false };
-        pin.type = 'button';
-        pin.className = 'pin' + (c.done ? ' done' : '') + (c.id === selCid ? ' sel' : '') + (pos.missing ? ' missing' : '');
-        pin.dataset.cid = c.id; pin.textContent = i + 1;
-        pin.style.left = pos.x + '%'; pin.style.top = pos.y + '%';
-        pin.title = pos.missing
-          ? `Comment ${i + 1} — Can't find this component`
-          : `Comment ${i + 1}${c.component ? ' on ' + componentText(c.component) : ''}`;
-        pin.setAttribute('aria-label', pin.title);
-        pin.onclick = e => {
-          e.stopPropagation(); selCid = c.id; highlight();
-          cardFor(c.id)?.querySelector('textarea')?.focus();
-        };
-        frame.appendChild(pin);
+        if (!c.component) {
+          const dot = document.createElement('button');
+          dot.type = 'button';
+          dot.className = 'c-dot' + (c.done ? ' done' : '') + (selectedIds.has(c.id) ? ' sel' : '');
+          dot.dataset.ids = c.id;
+          dot.style.left = (c.x ?? 50) + '%'; dot.style.top = (c.y ?? 50) + '%';
+          dot.title = `Comment ${num(c.id)} — no component · old pin position`;
+          dot.setAttribute('aria-label', dot.title);
+          dot.onclick = e => { e.stopPropagation(); selectGroup([c.id]); };
+          frame.appendChild(dot);
+          return;
+        }
+        if (c.missing) return; // no outline for a component we cannot find; the card keeps the warning
+        const el = resolveComponent(c.component, frame);
+        if (!el) return;
+        if (!groups.has(el)) groups.set(el, { el, frame, ids: [], done: true });
+        const g = groups.get(el); g.ids.push(c.id); g.done = g.done && c.done;
       });
+      groups.forEach(g => {
+        const rect = outlineRect(g.el, g.frame);
+        if (!rect) return;
+        const nums = g.ids.map(num).join(', ');
+        const o = document.createElement('button');
+        o.type = 'button';
+        o.className = 'c-outline ' + (g.done ? 'done' : 'open') +
+          (g.ids.some(id => selectedIds.has(id)) ? ' sel' : '') +
+          (g.ids.some(id => hoverIds.has(id)) ? ' hot' : '');
+        o.dataset.ids = g.ids.join(',');
+        o.setAttribute('tabindex', '0');
+        o.style.left = rect.x + '%'; o.style.top = rect.y + '%'; o.style.width = rect.w + '%'; o.style.height = rect.h + '%';
+        const comp = comments.find(x => x.id === g.ids[0])?.component;
+        o.title = `Comment${g.ids.length > 1 ? 's' : ''} ${nums}${comp ? ' on ' + componentChip(comp) : ''}`;
+        o.setAttribute('aria-label', o.title);
+        o.onclick = e => {
+          e.stopPropagation();
+          // In comment mode the click still attaches a comment (that is what the mode promises);
+          // otherwise it selects every card bound to this component.
+          if (commentMode) commentOn(g.el, g.frame);
+          else selectGroup(g.ids);
+        };
+        g.frame.appendChild(o);
+      });
+      highlight();
     }
     // While commenting, moving over a frame outlines the component a click would attach to.
     $('sg-inner').addEventListener('mousemove', e => {
       if (!commentMode || document.body.classList.contains('space-held')) return;
       const frame = e.target.closest(FRAMES);
       document.querySelectorAll('#sg-inner .' + HOVERCLASS).forEach(el => el.classList.remove(HOVERCLASS));
-      if (frame && e.target !== frame && !e.target.closest('.pin')) e.target.classList.add(HOVERCLASS);
+      if (frame && e.target !== frame && !e.target.closest('.c-outline, .c-dot')) e.target.classList.add(HOVERCLASS);
     });
     $('sg-inner').addEventListener('mouseleave', () => {
       document.querySelectorAll('#sg-inner .' + HOVERCLASS).forEach(el => el.classList.remove(HOVERCLASS));
@@ -580,7 +639,7 @@
     // Capture phase: while commenting, clicks place pins instead of navigating
     $('sg-inner').addEventListener('click', e => {
       if (!commentMode || document.body.classList.contains('space-held')) return;
-      const frame = e.target.closest(FRAMES); if (!frame || e.target.closest('.pin')) return;
+      const frame = e.target.closest(FRAMES); if (!frame || e.target.closest('.c-outline, .c-dot')) return;
       e.preventDefault(); e.stopPropagation();
       const r = frame.getBoundingClientRect();
       const target = e.target === frame ? null : e.target;
@@ -602,7 +661,7 @@
       framesInStage().forEach(frame => {
         if (frame.offsetParent === null) return;
         frame.querySelectorAll('*').forEach(el => {
-          if (el === frame || el.closest('.pin') || el.matches('template,script,style')) return;
+          if (el === frame || el.closest('.c-outline, .c-dot') || el.matches('template,script,style')) return;
           const stable = [...el.classList].some(c => STABLE.test(c));
           const data = [...el.attributes].some(a => a.name.startsWith('data-') && !a.name.startsWith('data-c') && a.name !== 'data-frame');
           if (!el.id && !stable && !data) return;
@@ -846,7 +905,10 @@
       const k = e.key;
       if (k === 'ArrowRight') step(1); else if (k === 'ArrowLeft') step(-1);
       else if (k === 'c' || k === 'C') toggleCommentMode();
-      else if (k === 'Escape' && commentMode) toggleCommentMode();
+      else if (k === 'Escape') {
+        if (selectedIds.size) { selectedIds = new Set(); hoverIds = new Set(); highlight(); }
+        else if (commentMode) toggleCommentMode();
+      }
       else if (k === 'd' || k === 'D') setDevice(DEVICES[(DEVICES.indexOf(devFilter) + 1) % DEVICES.length]);
       else if (k === '+' || k === '=') stepZoom(1); else if (k === '-') stepZoom(-1);
       else if (k === '0') activeZoom()?.fit(); else if (k === '1') activeZoom()?.set(1);

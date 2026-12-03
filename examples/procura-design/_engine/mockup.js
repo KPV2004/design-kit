@@ -341,7 +341,7 @@
     const RUNTIME_CLASS = /^(pick|wf-pick|mk-pick|comp-hover|wf-comp-hover|mk-comp-hover)$/;
     const stableClass = c => STABLE.test(c) && !RUNTIME_CLASS.test(c);
     const runtimeData = n => n === 'data-wf-tab' || n === 'data-mk-tab';
-    let commentMode = false, pins = [];
+    let commentMode = false, pins = [], selectedIds = new Set(), hoverIds = new Set();
     const active = () => document.querySelector('.screen.active');
     function selectorFor(el, root) {
       const parts = []; let node = el;
@@ -355,6 +355,16 @@
       return parts.join(' > ');
     }
     /** A component's name comes from its field, never from typed or sample text. */
+    // Read only the designer's words: pins, annotation badges and other engine chrome inside a
+    // label must not leak into the comment ("Username 1" -> "Username").
+    const LABEL_STRIP = '.anno, .pin, .pin-tag, .mk-pin, .mk-pin-layer, [data-cid], [data-mcid], [data-engine], [aria-hidden="true"]';
+    function labelText(node) {
+      if (!node) return '';
+      const copy = node.cloneNode(true);
+      copy.querySelectorAll(LABEL_STRIP).forEach(n => n.remove());
+      return (copy.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    }
+
     function fieldLabel(el) {
       const doc = el.ownerDocument || document;
       const clean = s => (s || '').replace(/\s+/g, ' ').trim().slice(0, 60);
@@ -362,21 +372,21 @@
       if (aria) return aria;
       const refs = (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean);
       if (refs.length) {
-        const text = clean(refs.map(id => doc.getElementById(id)?.textContent || '').join(' '));
+        const text = clean(refs.map(id => labelText(doc.getElementById(id))).join(' '));
         if (text) return text;
       }
       if (el.id) {
         const lab = doc.querySelector(`label[for="${CSS.escape(el.id)}"]`);
-        if (lab) { const t = clean(lab.textContent); if (t) return t; }
+        if (lab) { const t = labelText(lab); if (t) return t; }
       }
       const wrap = el.closest('label');
-      if (wrap) { const t = clean(wrap.textContent); if (t) return t; }
+      if (wrap) { const t = labelText(wrap); if (t) return t; }
       const ph = clean(el.getAttribute('placeholder'));
       if (ph) return ph;
       let scope = el;
       for (let i = 0; scope && i < 4; i++, scope = scope.parentElement) {
         const lab = scope.parentElement?.querySelector(':scope > .wf-label, :scope > .mk-label');
-        if (lab) { const t = clean(lab.textContent); if (t) return t; }
+        if (lab) { const t = labelText(lab); if (t) return t; }
       }
       return '';
     }
@@ -386,7 +396,7 @@
     function componentLabel(el) {
       const clean = s => (s || '').replace(/\s+/g, ' ').trim().slice(0, 60);
       if (el.matches?.(VISIBLE_TEXT_SEL)) {
-        const text = clean(el.innerText || el.textContent);
+        const text = labelText(el);
         if (text) return text;
         return clean(el.getAttribute('aria-label'));
       }
@@ -450,27 +460,71 @@
       }
       return layer;
     }
+    function paintMarks() {
+      const layer = document.querySelector('.screen.active .mk-pin-layer'); if (!layer) return;
+      layer.querySelectorAll('.mk-outline, .mk-dot').forEach(m => {
+        const ids = (m.dataset.ids || '').split(',').filter(Boolean);
+        m.classList.toggle('sel', ids.some(id => selectedIds.has(id)));
+        m.classList.toggle('hot', ids.some(id => hoverIds.has(id)));
+      });
+    }
+    /** One dashed outline per component; dots for legacy coordinate-only comments. */
     function renderPins() {
       const screen = active(); if (!screen) return;
       const layer = pinLayer(); layer.innerHTML = '';
       const missingIds = [];
-      pins.filter(p => p.screen === screen.id).forEach((p, i) => {
-        const el = p.component ? resolveComponent(p.component, screen) : null;
-        const host = el || screen;
-        const sr = screen.getBoundingClientRect(), hr = host.getBoundingClientRect();
-        const hidden = Boolean(el) && (hr.width === 0 || hr.height === 0);
-        const missing = Boolean(p.component) && (!el || hidden);
-        if (missing) missingIds.push(p.id);
-        const x = el && !hidden ? (hr.left + hr.width / 2 - sr.left) / sr.width * 100 : (p.x ?? 50);
-        const y = el && !hidden ? (hr.top + hr.height / 2 - sr.top) / sr.height * 100 : (p.y ?? 50);
-        const b = document.createElement('button');
-        b.type = 'button'; b.className = 'mk-pin' + (p.done ? ' done' : '') + (missing ? ' missing' : '');
-        b.style.left = x + '%'; b.style.top = y + '%';
-        b.textContent = i + 1;
-        b.title = missing ? `Comment ${i + 1} — Can't find this component` : `Comment ${i + 1}${p.component ? ' on ' + chip(p.component) : ''}`;
-        b.setAttribute('aria-label', b.title);
-        b.onclick = e => { e.stopPropagation(); parent.postMessage({ type: 'comment-focus', id: p.id }, TARGET); };
-        layer.appendChild(b);
+      const mine = pins.filter(p => p.screen === screen.id);
+      const groups = new Map();
+      mine.forEach((p, i) => {
+        if (!p.component) {
+          const dot = document.createElement('button');
+          dot.type = 'button';
+          dot.className = 'mk-dot' + (p.done ? ' done' : '') + (selectedIds.has(p.id) ? ' sel' : '');
+          dot.dataset.ids = p.id;
+          dot.style.left = (p.x ?? 50) + '%'; dot.style.top = (p.y ?? 50) + '%';
+          dot.title = `Comment ${i + 1} — no component · old pin position`;
+          dot.setAttribute('aria-label', dot.title);
+          dot.onclick = e => { e.stopPropagation(); parent.postMessage({ type: 'comment-group', ids: [p.id] }, TARGET); };
+          layer.appendChild(dot);
+          return;
+        }
+        const el = resolveComponent(p.component, screen);
+        const r = el && el.getBoundingClientRect();
+        if (!el || r.width === 0 || r.height === 0) { missingIds.push(p.id); return; }
+        if (!groups.has(el)) groups.set(el, { el, pins: [], done: true });
+        const g = groups.get(el); g.pins.push({ ...p, n: i + 1 }); g.done = g.done && p.done;
+      });
+      groups.forEach(g => {
+        const sr = screen.getBoundingClientRect(), r = g.el.getBoundingClientRect();
+        if (!sr.width || !sr.height || !r.width || !r.height) return;
+        const pad = 5;
+        const o = document.createElement('button');
+        o.type = 'button';
+        const ids = g.pins.map(p => p.id);
+        o.className = 'mk-outline ' + (g.done ? 'done' : 'open') +
+          (ids.some(id => selectedIds.has(id)) ? ' sel' : '') +
+          (ids.some(id => hoverIds.has(id)) ? ' hot' : '');
+        o.dataset.ids = ids.join(',');
+        o.setAttribute('tabindex', '0');
+        o.style.left = ((r.left - sr.left - pad) / sr.width * 100) + '%';
+        o.style.top = ((r.top - sr.top - pad) / sr.height * 100) + '%';
+        o.style.width = ((r.width + pad * 2) / sr.width * 100) + '%';
+        o.style.height = ((r.height + pad * 2) / sr.height * 100) + '%';
+        const nums = g.pins.map(p => p.n).join(', ');
+        o.title = `Comment${ids.length > 1 ? 's' : ''} ${nums}${g.pins[0].component ? ' on ' + chip(g.pins[0].component) : ''}`;
+        o.setAttribute('aria-label', o.title);
+        o.onclick = e => {
+          e.stopPropagation();
+          if (commentMode) {
+            const er = g.el.getBoundingClientRect();
+            parent.postMessage({
+              type: 'comment-add', screen: screen.id, component: componentOf(g.el, screen),
+              x: +(((er.left + er.width / 2) - sr.left) / sr.width * 100).toFixed(1),
+              y: +(((er.top + er.height / 2) - sr.top) / sr.height * 100).toFixed(1),
+            }, TARGET);
+          } else parent.postMessage({ type: 'comment-group', ids }, TARGET);
+        };
+        layer.appendChild(o);
       });
       // The shell cannot read this frame's DOM (file:// iframes are cross-origin), so the
       // authoritative missing list comes from here, where the rendered elements are.
@@ -481,12 +535,12 @@
       const screen = active(); if (!screen) return;
       screen.querySelectorAll('.mk-comp-hover').forEach(el => el.classList.remove('mk-comp-hover'));
       const t = e.target;
-      if (t && t !== screen && !t.closest('.mk-pin')) t.classList.add('mk-comp-hover');
+      if (t && t !== screen && !t.closest('.mk-outline, .mk-dot')) t.classList.add('mk-comp-hover');
     }, true);
     document.addEventListener('click', e => {
       if (!commentMode) return;
       const screen = active(); if (!screen) return;
-      if (e.target.closest('.mk-pin')) return;
+      if (e.target.closest('.mk-outline, .mk-dot')) return;
       e.preventDefault(); e.stopPropagation();
       const sr = screen.getBoundingClientRect();
       const comp = componentOf(e.target, screen);
@@ -495,7 +549,7 @@
         type: 'comment-add', screen: screen.id, component: comp,
         x: +(((e.clientX - sr.left) / sr.width) * 100).toFixed(1),
         y: +(((e.clientY - sr.top) / sr.height) * 100).toFixed(1),
-      }, '*');
+      }, TARGET);
     }, true);
     window.addEventListener('message', e => {
       if (e.source !== window.parent || (!FILE && e.origin !== location.origin)) return;
@@ -506,6 +560,13 @@
         if (!commentMode) clearPick();
       }
       if (d.type === 'pins') { pins = d.list || []; renderPins(); renderPick(); }
+      if (d.type === 'select') { selectedIds = new Set(d.ids || []); paintMarks(); }
+      if (d.type === 'highlight') { hoverIds = new Set(d.ids || []); paintMarks(); }
+      if (d.type === 'reveal') {
+        const id = (d.ids || [])[0];
+        [...document.querySelectorAll('.screen.active .mk-outline, .screen.active .mk-dot')]
+          .find(m => (m.dataset.ids || '').split(',').includes(id))?.scrollIntoView({ block: 'center' });
+      }
       if (d.type === 'pick-move') movePick(d.dir || 1);
       if (d.type === 'pick-enter' && pickEl) commentOn(pickEl);
     });
@@ -526,7 +587,7 @@
     function pickable() {
       const screen = active(); if (!screen) return [];
       return [...screen.querySelectorAll('*')].filter(el => {
-        if (el === screen || el.closest('.mk-pin') || el.matches('script,style,template')) return false;
+        if (el === screen || el.closest('.mk-outline, .mk-dot') || el.matches('script,style,template')) return false;
         const stable = [...el.classList].some(c => STABLE.test(c));
         const data = [...el.attributes].some(a => a.name.startsWith('data-') && !a.name.startsWith('data-c') && a.name !== 'data-state');
         if (!el.id && !stable && !data) return false;
@@ -642,6 +703,10 @@
     });
     document.addEventListener('keydown', e => {
       const t = e.target;
+      if (e.key === 'Escape' && !commentMode && selectedIds.size) {
+        parent.postMessage({ type: 'clear-selection' }, TARGET);
+        return;
+      }
       if (commentMode && (e.key === 'Tab' || (e.key === 'Enter' && pickEl))) {
         e.preventDefault(); e.stopPropagation();
         if (e.key === 'Tab') movePick(e.shiftKey ? -1 : 1); else commentOn(pickEl);
@@ -751,7 +816,7 @@
       $('n-hint').querySelector('p:last-child').textContent = hint;
     }
     function sync(id) {
-      current = id; missingIds = new Set(); sel.value = id; renderNotes(id); setViewport(null, false); renderComments();
+      current = id; missingIds = new Set(); selectedIds = new Set(); sel.value = id; renderNotes(id); setViewport(null, false); renderComments();
       if (location.hash !== '#' + id) history.replaceState(null, '', '#' + id);
     }
     window.showScreen = function (id) { if (!byId(id)) return; sync(id); frame.contentWindow?.postMessage({ type: 'go', id }, TARGET); postPins(); };
@@ -763,9 +828,12 @@
     try { comments = JSON.parse(localStorage.getItem(CKEY) || '[]'); } catch { comments = []; }
     let commentMode = false, mcFilter = 'open';
     const TYPES = ['Fix', 'Question', 'Add'];
+    let selectedIds = new Set();
     const saveComments = () => {
       try { localStorage.setItem(CKEY, JSON.stringify(comments)); } catch {}
-      $('c-count').textContent = `(${comments.filter(c => !c.done).length})`;
+      const open = comments.filter(c => !c.done).length;
+      $('c-count').textContent = `(${open})`;
+      $('c-count-m').textContent = `(${open})`;
     };
     const forScreen = id => comments.filter(c => c.key === 'screen:' + id);
     const escHtml = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
@@ -779,6 +847,13 @@
     // Missing is decided by the frame, which sees the rendered elements (the shell cannot read a
     // file:// iframe's DOM). These ids arrive in a 'pins-missing' message.
     let missingIds = new Set();
+    function paintCards() {
+      $('c-list').querySelectorAll('[data-mcid]').forEach(el => el.classList.toggle('sel', selectedIds.has(el.dataset.mcid)));
+    }
+    function postSelect() {
+      frame.contentWindow?.postMessage({ type: 'select', ids: [...selectedIds] }, TARGET);
+      paintCards();
+    }
     function renderComments() {
       const all = current ? forScreen(current) : [];
       const list = all.filter(c => mcFilter === 'all' ? true : mcFilter === 'done' ? c.done : !c.done);
@@ -793,7 +868,8 @@
       $('c-list').innerHTML = list.length ? list.map((c, i) => {
         const missing = c.missing;
         const comp = c.component;
-        return `<div class="c-card${missing ? ' lost' : ''}" data-mcid="${c.id}">
+        return `<div class="c-card${missing ? ' lost' : ''}${c.done ? ' done' : ''}${selectedIds.has(c.id) ? ' sel' : ''}" data-mcid="${c.id}">
+          ${!comp ? '<p class="c-nowhere">No component · old pin position</p>' : ''}
           <div class="c-top"><span class="c-pin-no">${i + 1}</span><span class="c-tag ${c.type.toLowerCase()}">${escHtml(c.type)}</span>
             <span class="c-who">${escHtml(c.frame || 'screen')}</span>
             <time class="c-time" datetime="${escHtml(c.at || '')}">${escHtml(fmtAt(c.at))}</time></div>
@@ -810,16 +886,20 @@
       }).join('') : '<p class="text-xs text-muted">No comments yet</p>';
       $('c-list').querySelectorAll('[data-mcid]').forEach(el => {
         const c = comments.find(x => x.id === el.dataset.mcid);
+        el.addEventListener('mouseenter', () => frame.contentWindow?.postMessage({ type: 'highlight', ids: [c.id] }, TARGET));
+        el.addEventListener('mouseleave', () => frame.contentWindow?.postMessage({ type: 'highlight', ids: [] }, TARGET));
+        el.addEventListener('focusin', () => { selectedIds = new Set([c.id]); postSelect(); });
         el.querySelector('[data-mc=text]').oninput = e => { c.text = e.target.value; saveComments(); };
         el.querySelector('[data-mc=type]').onchange = e => { c.type = e.target.value; saveComments(); };
         el.querySelector('[data-mc=done]').onchange = e => { c.done = e.target.checked; saveComments(); renderComments(); postPins(); };
-        el.querySelector('[data-mc=del]').onclick = () => { comments = comments.filter(x => x.id !== c.id); saveComments(); renderComments(); postPins(); };
+        el.querySelector('[data-mc=del]').onclick = () => { comments = comments.filter(x => x.id !== c.id); selectedIds.delete(c.id); saveComments(); renderComments(); postPins(); };
         el.querySelector('[data-mc=copy]').onclick = async e => {
           try { await navigator.clipboard.writeText(c.text); } catch {}
           const b = e.currentTarget; b.textContent = 'Copied'; setTimeout(() => b.textContent = 'Copy text', 1200);
         };
         el.querySelector('[data-mc=open]').onclick = () => {
-          frame.contentWindow?.postMessage({ type: 'comment-focus', id: c.id }, TARGET);
+          selectedIds = new Set([c.id]); postSelect();
+          frame.contentWindow?.postMessage({ type: 'reveal', ids: [c.id] }, TARGET);
           el.querySelector('textarea')?.focus();
         };
       });
@@ -829,11 +909,13 @@
       frame.contentWindow.postMessage({
         type: 'pins',
         list: current ? forScreen(current).map(c => ({ id: c.id, x: c.x, y: c.y, component: c.component, done: c.done, screen: current })) : [],
-      }, '*');
+      }, TARGET);
+      frame.contentWindow.postMessage({ type: 'select', ids: [...selectedIds] }, TARGET);
     }
     function addComment(d) {
       const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
       comments.push({ id, key: 'screen:' + d.screen, frame: 'screen', x: d.x, y: d.y, component: d.component, type: 'Fix', text: '', done: false, at: new Date().toISOString() });
+      selectedIds = new Set([id]);
       saveComments(); renderComments(); postPins();
       setTimeout(() => cardFor(id)?.querySelector('textarea')?.focus(), 0);
     }
@@ -901,6 +983,12 @@
       if (d.type === 'screen' && d.id !== current && byId(d.id)) { sync(d.id); postPins(); }
       if (d.type === 'comment-add') addComment(d);
       if (d.type === 'comment-focus') cardFor(d.id)?.querySelector('textarea')?.focus();
+      if (d.type === 'comment-group') {
+        selectedIds = new Set(d.ids || []); postSelect();
+        const first = (d.ids || [])[0];
+        if (first) cardFor(first)?.scrollIntoView({ block: 'center' });
+      }
+      if (d.type === 'clear-selection') { selectedIds = new Set(); postSelect(); }
       if (d.type === 'pins-missing') {
         const next = new Set(d.ids || []);
         const changed = next.size !== missingIds.size || [...next].some(id => !missingIds.has(id));
@@ -949,6 +1037,7 @@
       if (e.key === 'ArrowLeft') step(-1);
       if (e.key === 'c' || e.key === 'C') $('c-mode').click();
       if (e.key === 'Escape' && commentMode) $('c-mode').click();
+      else if (e.key === 'Escape' && selectedIds.size) { selectedIds = new Set(); postSelect(); }
     });
 
     renderComponentGallery();

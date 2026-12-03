@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- **Dashed component outlines (review UI):** a comment now draws a dashed outline 5px around its component instead of a numbered pin; one outline covers every comment on that component, and the numbers stay in the panel cards. Clicking an outline selects all its cards; hover/selection thickens it and adds a halo; open/done/selected use the review mock colours (light #08717d / #647578, dark #34c5d5 / #9eacae), and an outline is tabbable with Esc clearing the selection. Legacy coordinate-only comments are small dots, labelled "No component · old pin position". A component that cannot be found has no outline; its card keeps the warning.
 - **Component comments (3.1):** a comment now stores the component it was attached to — its id, `data-*` attributes, the `wf-*`/`mk-*` classes it is made of, a human label and a CSS path as the last resort. Pins sit on that component instead of a coordinate, so the same comment works on desktop and at 375, and it follows the component when the design moves.
 - The mockup engine has the same comment system as the wireframe (localStorage per path, `mk-feedback:`), with comments, Export, Open, Mark done, Copy text and the once-only link rule unchanged.
 - Markdown export adds a `Component:` line under each `## [id]` / `## [id:mock]` heading and names the component in each item; legacy coordinate comments keep their `position (x%, y%)` line.
@@ -15,6 +16,8 @@
 - Components the engine builds at runtime (the component gallery, e.g. `#g-nt`) resolve correctly and no longer read as `Can't find this component` in the panel or the export.
 - **Tab/Enter pick is implemented**, matching the hint: Tab walks components, Enter attaches a comment to the focused one (wireframe and mock, 375 included).
 - At 375 the page no longer scrolls sideways (wireframe 670px, mock 1040px → 375px): thumbnails clip in their card, the mock stage fits the frame, and the device/panel keeps its own scroll.
+- The comment label strips engine chrome (`.anno`, pins, `[data-cid]`, `[aria-hidden=true]`) before reading text, so a label reads "Username", not "Username 1"; buttons/links/headings use their visible text, form fields use their field name.
+- Comment mode no longer draws a red dashed outline around the device frames themselves, and mobile shows a single Comments button (the sheet toggle).
 - `wireframes.html` / `mock.html` no longer throw `tailwind is not defined` when the Tailwind CDN is blocked (offline or a test that aborts external requests); the config script is guarded.
 - Export reads the missing state computed while the pins were rendered, so a component that resolves on screen is never reported as `Can't find this component` in the export (the detached template clone is gone; a component that repeats across device frames no longer looks ambiguous).
 - A comment's label uses the visible text for buttons, links and headings (e.g. **Sign in**); a form field uses its field name only (`aria-label`, `aria-labelledby`, `<label for>` / wrapping label, placeholder, nearest `wf-label`/`mk-label`, else no label and the chip/export show the class alone). Typed values, input text, chat text and sample content are never used. Identity is id → unique `data-*` → unique class → CSS path; the label only disambiguates duplicates.
