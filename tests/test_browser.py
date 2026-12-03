@@ -102,7 +102,8 @@ def comment_checks(browser, kind, uri):
         pg.click('[data-act=export]'); pg.wait_for_timeout(200)
         md = pg.input_value('#export-text')
         check('## [po-list]' in md, 'export lost the ## [id] heading')
-        check('Component:' in md, 'export has no Component line')
+        check('Component:' not in md.split('1.')[0], 'export still has a screen-level Component line')
+        check('component ' in md, 'export names no component on the item')
         pg.keyboard.press('Escape')
         # edit, Done, a layout move that keeps the comment attached, and delete
         pg.fill('[data-cid] textarea', 'move the button to the top right')
@@ -137,12 +138,27 @@ def comment_checks(browser, kind, uri):
         pg.wait_for_timeout(1600)
         check("Can't find this component" in pg.inner_text('#s-comments'), 'a removed component is not flagged in the list')
         check('cannot find' in pg.inner_text('#s-missing'), 'no missing-component summary line')
+        # filters + a hidden component is missing, not pinned at a corner
+        check(all(pg.query_selector(f'[data-cf="{v}"]') for v in ('open', 'done', 'all')), 'the Open/Done/All filters are missing')
+        pg.evaluate("""(() => { const el=document.querySelector('#sg-inner .frame-desktop .wf-h1'); if(el) el.style.display='none'; })()""")
+        pg.click('[data-cf=all]'); pg.wait_for_timeout(300)
+        check("Can't find this component" in (pg.get_attribute('#sg-inner .pin', 'title') or ''),
+              'a hidden component is not reported as missing')
+        # an old Remove type stays selectable
+        pg.evaluate("""(() => { const k='wf-feedback:'+location.pathname; const a=JSON.parse(localStorage.getItem(k)||'[]');
+          if (a[0]) a[0].type='Remove'; localStorage.setItem(k, JSON.stringify(a)); location.reload(); })()""")
+        pg.wait_for_timeout(1600)
+        val = pg.evaluate("document.querySelector('[data-cid] [data-c=type]')?.value")
+        check(val == 'Remove', 'a legacy Remove type was silently changed to Fix')
         # the pin follows the component at 375, not the card corner
         pg.set_viewport_size({'width': 375, 'height': 812}); pg.wait_for_timeout(500)
         anchored = pg.evaluate("""(() => { const pin=document.querySelector('#sg-inner .pin'); const el=document.querySelector('#sg-inner .frame-desktop .wf-h1');
           if(!pin||!el) return false; const a=pin.getBoundingClientRect(), b=el.getBoundingClientRect();
           return a.left>=b.left-10 && a.right<=b.right+10 && a.bottom>=b.top-10 && a.top<=b.bottom+10; })()""")
         check(anchored, 'the pin is not on its component at 375')
+        pg.click('#s-sheet-toggle'); pg.wait_for_timeout(300)
+        check(pg.is_visible('#s-comments-panel'), 'the 375 comments sheet does not open')
+        pg.click('#s-sheet-toggle')
     else:
         goto_ready(pg, f'{uri}/mock.html')
         pg.wait_for_timeout(2200)
@@ -155,7 +171,8 @@ def comment_checks(browser, kind, uri):
         pg.click('#c-export'); pg.wait_for_timeout(200)
         md = pg.input_value('#c-export-text')
         check(':mock]' in md, 'mock export lost the ## [id:mock] heading')
-        check('Component:' in md, 'mock export has no Component line')
+        check('Component:' not in md.split('1.')[0], 'mock export still has a screen-level Component line')
+        check('component ' in md, 'mock export names no component on the item')
         pg.click('#c-close-export')
         pg.set_viewport_size({'width': 375, 'height': 812}); pg.wait_for_timeout(700)
         frame = [f for f in pg.frames if f != pg.main_frame][0]
@@ -163,6 +180,8 @@ def comment_checks(browser, kind, uri):
           if(!pin||!el) return false; const a=pin.getBoundingClientRect(), b=el.getBoundingClientRect();
           return a.left>=b.left-10 && a.right<=b.right+10 && a.bottom>=b.top-10 && a.top<=b.bottom+10; })()""")
         check(anchored, 'the mock pin is not on its component at 375')
+        pg.click('#c-sheet-toggle'); pg.wait_for_timeout(300)
+        check(pg.is_visible('#notes'), 'the mock 375 comments sheet does not open')
     pg.close()
 
 

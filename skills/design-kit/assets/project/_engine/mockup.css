@@ -182,3 +182,57 @@
 .mk-pin:focus-visible { outline:3px solid #1d4ed8; outline-offset:2px; }
 .mk-comp-hover { outline:2px solid #e11d48 !important; outline-offset:2px !important; cursor:crosshair; }
 body.is-commenting .screen { cursor:crosshair; }
+
+/* ---- Comments panel (3.1 review UI, same as the wireframe) ---- */
+#notes { width: 344px; }
+.c-panel { display: flex; flex-direction: column; min-height: 0; }
+.c-panel-head { display: grid; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--c-border-default, #e5eaeb); }
+.c-panel-title { display: flex; align-items: baseline; gap: 8px; }
+.c-panel-title h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.c-count { font-size: 12px; color: var(--c-text-muted, #4f5d5f); }
+.c-filters { display: flex; gap: 6px; }
+.c-filters button { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--c-border-input, #647578); background: #fff; color: var(--c-text-muted, #4f5d5f); cursor: pointer; }
+.c-filters button[aria-pressed="true"] { background: #283233; border-color: #283233; color: #fff; font-weight: 600; }
+.c-missing { margin: 0; font-size: 12px; color: #b45309; }
+.c-list { display: flex; flex-direction: column; gap: 10px; padding-top: 10px; overflow: auto; }
+.c-card { border: 1px solid #e5eaeb; border-radius: 10px; padding: 12px; background: #fff; display: grid; gap: 6px; }
+.c-card.lost { border-style: dashed; border-color: #f59e0b; background: #fffdf5; }
+.c-top { display: flex; align-items: center; gap: 8px; font-size: 11px; color: #4f5d5f; }
+.c-pin-no { width: 22px; height: 22px; border-radius: 999px; background: #283233; color: #fff; text-align: center; font: 700 11px/22px ui-monospace, monospace; }
+.c-tag { font-size: 11px; font-weight: 600; border-radius: 999px; padding: 1px 8px; border: 1px solid #cbd5e1; }
+.c-tag.fix { color: #b91c1c; border-color: #fecaca; background: #fef2f2; }
+.c-tag.question { color: #1d4ed8; border-color: #bfdbfe; background: #eff6ff; }
+.c-tag.add { color: #15803d; border-color: #bbf7d0; background: #f0fdf4; }
+.c-who { margin-left: auto; }
+.c-time { color: #4f5d5f; }
+.c-anchor { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 2px 8px; border: 1px solid #e5eaeb;
+  border-radius: 6px; background: #f3f6f6; font: 600 11px/1.5 ui-monospace, monospace; color: #283233; overflow-wrap: anywhere; }
+.c-anchor b { color: #08717d; }
+.c-anchor .c-id { color: #4f5d5f; font-weight: 400; }
+.c-warn { display: flex; gap: 6px; margin: 0; font-size: 12px; color: #b45309; }
+.c-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 12px; color: #4f5d5f; }
+.c-actions button { background: none; border: 0; padding: 0; color: #08717d; font: inherit; font-weight: 600; cursor: pointer; }
+.c-actions button.del { color: #b91c1c; }
+.c-card textarea { width: 100%; border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px 8px; font: inherit; font-size: 13px; }
+.c-warning { position: absolute; top: 8px; right: 352px; z-index: 20; background: #fffbeb; border: 1px solid #fde68a; color: #b45309;
+  border-radius: 999px; padding: 4px 10px; font-size: 12px; font-weight: 600; }
+.c-sheet-toggle { display: none; }
+.n-notes { margin-top: 12px; font-size: 12px; color: #4f5d5f; }
+.n-notes summary { cursor: pointer; font-weight: 600; color: #283233; }
+
+@media (max-width: 700px) {
+  #notes { position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; width: auto; max-height: 60vh; overflow: auto;
+    border-radius: 12px 12px 0 0; border-top: 1px solid #e5eaeb; box-shadow: 0 -8px 24px rgb(0 0 0 / .15); display: none; }
+  body.c-sheet-open #notes { display: block; }
+  .c-sheet-toggle { display: inline-flex; }
+  .c-warning { right: 8px; }
+}
+
+/* Export dialog (native <dialog> keeps focus and Esc for free) */
+.c-export-dialog { border: 0; border-radius: 12px; padding: 0; width: min(720px, 95vw); box-shadow: 0 24px 64px rgb(0 0 0 / .25); }
+.c-export-dialog > div { padding: 20px; display: grid; gap: 12px; }
+.c-export-dialog h2 { margin: 0; font-size: 18px; }
+.c-export-dialog textarea { width: 100%; height: 320px; border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px; font: 12px ui-monospace, monospace; }
+.c-export-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.c-export-actions button { border: 1px solid #cbd5e1; border-radius: 8px; padding: 6px 12px; background: #fff; font: inherit; font-size: 13px; cursor: pointer; }
+.c-export-dialog::backdrop { background: rgb(0 0 0 / .4); }

@@ -79,8 +79,9 @@
         <span class="ml-2 text-muted">Theme:</span>
         <select id="theme-select" aria-label="Mockup theme"></select>
         <span class="ml-2 w-px h-5 bg-neutral-300"></span>
-        <button id="c-mode" aria-pressed="false" title="Comment mode (C)">Comments</button>
-        <button id="c-export" title="Export comments as markdown">Export <span id="c-count" class="text-xs">(0)</span></button>
+        <button id="c-mode" aria-pressed="false" title="Comment mode (C)">Comments <span id="c-count">0</span></button>
+        <button id="c-export" title="Export comments as markdown">Export</button>
+        <button id="c-sheet-toggle" class="c-sheet-toggle" aria-pressed="false" aria-controls="c-panel">Comments <span id="c-count-m">0</span></button>
         <span id="c-hint" class="text-xs text-muted hidden">Comment mode on · Click a component to attach a comment · C toggles · Esc clears</span>
         <label class="ml-2 flex items-center gap-1 cursor-pointer"><input type="checkbox" id="anno-toggle" checked> Pins</label>
         <label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" id="notes-toggle" checked> Notes</label>
@@ -89,17 +90,28 @@
   </div>
   <div id="stage" class="vp-desktop">
     <div id="device"><iframe id="frame" title="Mockup screen"></iframe></div>
+    <div id="c-warning" class="c-warning hidden" role="status"></div>
     <aside id="notes">
-      <h2 id="n-title" class="font-semibold text-base"></h2>
-      <p id="n-meta" class="text-zinc-500 text-xs mb-3"></p>
-      <div id="n-list" class="space-y-2"></div>
-      <div id="n-hint" class="mt-4 hidden"><p class="font-medium text-xs text-muted mb-1">How to try this screen</p><p class="text-xs bg-page rounded p-2"></p></div>
-      <hr class="my-4">
-      <div class="flex items-center justify-between mb-1"><h3 class="font-semibold text-sm">Comments</h3></div>
-      <p id="c-count-line" class="text-xs text-muted mb-1"></p>
-      <p id="c-missing" class="text-xs text-red-700 mb-1 hidden"></p>
-      <p class="text-xs text-muted mb-2">Comment mode: click a component to add a comment · Tab to pick with the keyboard</p>
-      <div id="c-list" class="space-y-2"></div>
+      <div id="c-panel" class="c-panel" aria-label="Comments">
+        <div class="c-panel-head">
+          <div class="c-panel-title"><h2>Comments</h2><span id="c-count-line" class="c-count"></span></div>
+          <div class="c-filters" role="group" aria-label="Comment filter">
+            <button type="button" data-mcf="open" aria-pressed="true">Open</button>
+            <button type="button" data-mcf="done" aria-pressed="false">Done</button>
+            <button type="button" data-mcf="all" aria-pressed="false">All</button>
+          </div>
+          <p id="c-missing" class="c-missing hidden"></p>
+          <p class="text-xs text-muted">Comment mode: click a component to add a comment · Tab to pick with the keyboard</p>
+        </div>
+        <div id="c-list" class="c-list"></div>
+      </div>
+      <details class="n-notes">
+        <summary>Notes</summary>
+        <h2 id="n-title" class="font-semibold text-base"></h2>
+        <p id="n-meta" class="text-zinc-500 text-xs mb-3"></p>
+        <div id="n-list" class="space-y-2"></div>
+        <div id="n-hint" class="mt-4 hidden"><p class="font-medium text-xs text-muted mb-1">How to try this screen</p><p class="text-xs bg-page rounded p-2"></p></div>
+      </details>
     </aside>
   </div>
 </div>
@@ -118,6 +130,11 @@
 
   document.addEventListener('DOMContentLoaded', () => {
     if (!FRAME) document.body.insertAdjacentHTML('afterbegin', SHELL);
+    if (!FRAME) {
+      const name = (document.title.split('—')[0] || '').trim();
+      const el = document.getElementById('app-title');
+      if (el && name) el.textContent = name + ' mockup';
+    }
     document.body.classList.add('font-sans');
 
   const screens = [...document.querySelectorAll('#screens > .screen')];
@@ -218,11 +235,12 @@
       const layer = pinLayer(); layer.innerHTML = '';
       pins.filter(p => p.screen === screen.id).forEach((p, i) => {
         const el = p.component ? resolveComponent(p.component, screen) : null;
-        const missing = Boolean(p.component) && !el;
         const host = el || screen;
         const sr = screen.getBoundingClientRect(), hr = host.getBoundingClientRect();
-        const x = el ? (hr.left + hr.width / 2 - sr.left) / sr.width * 100 : (p.x ?? 50);
-        const y = el ? (hr.top + hr.height / 2 - sr.top) / sr.height * 100 : (p.y ?? 50);
+        const hidden = Boolean(el) && (hr.width === 0 || hr.height === 0);
+        const missing = Boolean(p.component) && (!el || hidden);
+        const x = el && !hidden ? (hr.left + hr.width / 2 - sr.left) / sr.width * 100 : (p.x ?? 50);
+        const y = el && !hidden ? (hr.top + hr.height / 2 - sr.top) / sr.height * 100 : (p.y ?? 50);
         const b = document.createElement('button');
         b.type = 'button'; b.className = 'mk-pin' + (p.done ? ' done' : '') + (missing ? ' missing' : '');
         b.style.left = x + '%'; b.style.top = y + '%';
@@ -599,7 +617,7 @@
     const CKEY = 'mk-feedback:' + location.pathname;
     let comments = [];
     try { comments = JSON.parse(localStorage.getItem(CKEY) || '[]'); } catch { comments = []; }
-    let commentMode = false;
+    let commentMode = false, mcFilter = 'open';
     const TYPES = ['Fix', 'Question', 'Add'];
     const saveComments = () => {
       try { localStorage.setItem(CKEY, JSON.stringify(comments)); } catch {}
@@ -620,39 +638,48 @@
     }
     function findComponent(comp, root) {
       if (comp.id) { const el = root.querySelector('#' + CSS.escape(comp.id)); if (el) return el; }
+      const labelMatches = el => (el.getAttribute('aria-label') || el.innerText || '').replace(/\s+/g, ' ').trim().startsWith((comp.label || '').slice(0, 24));
       const entries = Object.entries(comp.data || {});
       if (entries.length) {
-        const hit = [...root.querySelectorAll(comp.tag || '*')].find(el => entries.every(([k, v]) => el.getAttribute(k) === v));
-        if (hit) return hit;
+        const hit = [...root.querySelectorAll(comp.tag || '*')].filter(el => entries.every(([k, v]) => el.getAttribute(k) === v));
+        if (hit.length === 1) return hit[0];
+        const named = hit.find(labelMatches);
+        if (named) return named;
       }
       if (comp.classes && comp.classes.length) {
         const list = [...root.querySelectorAll((comp.tag || '*') + '.' + comp.classes.map(c => CSS.escape(c)).join('.'))];
-        if (list.length) return list[0];
+        if (list.length === 1) return list[0];
+        if (list.length > 1) { const named = list.find(labelMatches); if (named) return named; }
       }
       if (comp.selector) { try { return root.querySelector(comp.selector); } catch {} }
       return null;
     }
     function renderComments() {
-      const list = current ? forScreen(current) : [];
-      const open = list.filter(c => !c.done).length;
-      $('c-count-line').textContent = `${list.length} comment${list.length === 1 ? '' : 's'} · ${open} open`;
-      const miss = missingIn(list);
+      const all = current ? forScreen(current) : [];
+      const list = all.filter(c => mcFilter === 'all' ? true : mcFilter === 'done' ? c.done : !c.done);
+      const open = all.filter(c => !c.done).length;
+      $('c-count-line').textContent = `${all.length} comment${all.length === 1 ? '' : 's'} · ${open} open`;
+      const miss = missingIn(all);
       $('c-missing').classList.toggle('hidden', miss === 0);
       $('c-missing').textContent = miss === 1 ? '1 comment cannot find its component' : `${miss} comments cannot find their components`;
+      const warn = $('c-warning');
+      if (warn) { warn.classList.toggle('hidden', miss === 0); warn.textContent = miss === 1 ? '⚠ 1 comment cannot find its component' : `⚠ ${miss} comments cannot find their components`; }
       $('c-list').innerHTML = list.length ? list.map((c, i) => {
         const missing = c.component && !findComponent(c.component, (() => { const h = document.createElement('div'); h.innerHTML = byId(current)?.innerHTML || ''; return h; })());
-        return `<div class="border rounded p-2 space-y-1 text-sm" data-mcid="${c.id}">
-          <div class="flex items-center gap-2 text-xs"><span class="inline-flex min-w-5 h-5 px-1 items-center justify-center rounded-full bg-red-600 text-white">${i + 1}</span>
-            <span class="text-muted truncate">${escHtml(c.frame || 'screen')}</span>
-            <time class="ml-auto text-muted" datetime="${escHtml(c.at || '')}">${escHtml(fmtAt(c.at))}</time>
-            <button class="underline" data-mc="open">Open</button>
-            <button class="underline" data-mc="copy">Copy text</button>
-            <button class="text-muted" data-mc="del" aria-label="Delete comment">✕</button></div>
-          ${c.component ? `<p class="m-0 text-[11px] break-all" data-mcomp>${escHtml(chipOf(c.component))}${missing ? ` — <b class="text-red-700">Can't find this component</b><br><span class="text-muted">it may have been renamed or removed. The comment is kept.</span>` : ''}</p>` : ''}
-          <div class="flex items-center gap-2 text-xs">
-            <select data-mc="type" class="border rounded px-1 py-0.5">${TYPES.map(t => `<option ${t === c.type ? 'selected' : ''}>${t}</option>`).join('')}</select>
-            <label class="flex items-center gap-1"><input type="checkbox" data-mc="done" ${c.done ? 'checked' : ''}> Mark done</label></div>
-          <textarea data-mc="text" rows="3" class="w-full border rounded p-1.5 text-sm" placeholder="What should change and how">${escHtml(c.text)}</textarea>
+        const comp = c.component;
+        return `<div class="c-card${missing ? ' lost' : ''}" data-mcid="${c.id}">
+          <div class="c-top"><span class="c-pin-no">${i + 1}</span><span class="c-tag ${c.type.toLowerCase()}">${escHtml(c.type)}</span>
+            <span class="c-who">${escHtml(c.frame || 'screen')}</span>
+            <time class="c-time" datetime="${escHtml(c.at || '')}">${escHtml(fmtAt(c.at))}</time></div>
+          ${comp ? `<span class="c-anchor" data-mcomp><b>${escHtml(comp.classes && comp.classes.length ? comp.classes.join('.') : comp.tag)}</b> · ${escHtml(comp.label || '—')}${comp.id ? ` <span class="c-id">#${escHtml(comp.id)}</span>` : ''}</span>` : ''}
+          ${missing ? `<p class="c-warn" role="status">⚠ <span><b>Can't find this component</b> — it may have been renamed or removed. The comment is kept.</span></p>` : ''}
+          <div class="c-actions">
+            <select data-mc="type">${[...new Set([...TYPES, c.type])].map(t => `<option ${t === c.type ? 'selected' : ''}>${escHtml(t)}</option>`).join('')}</select>
+            <label><input type="checkbox" data-mc="done" ${c.done ? 'checked' : ''}> Mark done</label>
+            <button type="button" data-mc="open">Open</button>
+            <button type="button" data-mc="copy">Copy text</button>
+            <button type="button" data-mc="del" class="del" aria-label="Delete comment">Delete</button></div>
+          <textarea data-mc="text" rows="3" placeholder="What should change and how">${escHtml(c.text)}</textarea>
         </div>`;
       }).join('') : '<p class="text-xs text-muted">No comments yet</p>';
       $('c-list').querySelectorAll('[data-mcid]').forEach(el => {
@@ -695,8 +722,6 @@
         const base = id.replace(/:mock$/, '');
         const title = byId(id)?.dataset.title || '(screen removed)';
         md += `\n## [${base}:mock] ${title}\n`;
-        const comps = [...new Set(forScreen(id).map(c => c.component).filter(Boolean).map(chipOf))];
-        if (comps.length) md += `Component: ${comps.join(' · ')}\n`;
         forScreen(id).forEach((c, i) => {
           const comp = c.component ? ` · component ${chipOf(c.component)}${findComponent(c.component, (() => { const h = document.createElement('div'); h.innerHTML = byId(id)?.innerHTML || ''; return h; })()) ? '' : " (Can't find this component)"}` : '';
           md += `${i + 1}. ${c.done ? '✅ ' : ''}**${c.type}**${comp} — ${(c.text || '(no details)').trim().replace(/\n+/g, ' ')}\n`;
@@ -705,6 +730,17 @@
       if (!comments.length) md += '\n(no comments yet)\n';
       return md;
     }
+    document.addEventListener('click', e => {
+      const f = e.target.closest('[data-mcf]');
+      if (!f) return;
+      mcFilter = f.dataset.mcf;
+      document.querySelectorAll('[data-mcf]').forEach(b => b.setAttribute('aria-pressed', String(b === f)));
+      renderComments();
+    });
+    $('c-sheet-toggle').onclick = () => {
+      const open = document.body.classList.toggle('c-sheet-open');
+      $('c-sheet-toggle').setAttribute('aria-pressed', String(open));
+    };
     $('c-mode').onclick = () => {
       commentMode = !commentMode;
       $('c-mode').setAttribute('aria-pressed', String(commentMode));

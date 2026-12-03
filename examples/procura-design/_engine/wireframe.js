@@ -15,34 +15,36 @@
 
   /* ---------- 1. Skeleton (toolbar, views, dialog) ---------- */
   const SKELETON = `
-<div id="tb" class="sticky top-0 z-50 bg-slate-800 text-slate-100 text-sm">
-  <div class="flex flex-wrap items-center gap-2 px-4 py-2">
-    <span id="tb-title" class="font-semibold mr-2"></span>
-    <button data-act="overview">Overview</button>
-    <button data-act="diagrams">Diagrams</button>
-    <button data-act="components" title="Wireframe component kit — copy markup into screens">Components</button>
-    <select id="screen-select" class="bg-slate-700 rounded px-2 py-1" aria-label="Select screen"></select>
-    <button data-act="prev" aria-label="Previous screen">◀</button>
-    <button data-act="next" aria-label="Next screen">▶</button>
-    <span class="w-px h-5 bg-slate-600 mx-1"></span>
-    <button id="c-mode" aria-pressed="false" title="Pin comments: click on the wireframe (C)">💬 Comments</button>
-    <button data-act="export" title="Export comments as markdown">Export <span id="c-count" class="text-xs">(0)</span></button>
-    <span id="c-warn" class="text-amber-300 text-xs hidden">Can't save in this browser — export before closing the page</span>
-    <span id="c-hint" class="text-amber-100 text-xs hidden">Comment mode on · Click a component to attach a comment · C toggles · Esc clears</span>
-    <span id="dev-ctl" class="flex items-center ml-2" role="group" aria-label="Device filter (D)">
-      <button class="seg" data-dev="all">All</button><button class="seg" data-dev="desktop">Desktop</button><button class="seg" data-dev="tablet">Tablet</button><button class="seg" data-dev="mobile">Mobile</button>
-    </span>
-    <div class="ml-auto flex items-center gap-2">
-      <span id="zoom-ctl" class="flex items-center gap-1" title="Ctrl/⌘ + scroll or pinch to zoom · hold Space and drag to pan">
-        <button data-act="zoom-out" aria-label="Zoom out (-)">−</button>
-        <button data-act="zoom-fit" id="zoom-label" class="min-w-[64px]" aria-label="Fit to screen (0)">Fit</button>
-        <button data-act="zoom-in" aria-label="Zoom in (+)">+</button>
-        <button data-act="zoom-100" aria-label="Actual size (1)">100 percent</button>
-      </span>
-      <label id="thumb-ctl" class="flex items-center gap-1">Thumbnails <input type="range" id="thumb-zoom" min="0.15" max="0.6" step="0.05" aria-label="Thumbnail size"></label>
-      <label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" id="anno-toggle" checked> Notes</label>
-    </div>
+<div id="tb" class="rv-bar">
+  <div class="rv-brand"><span class="rv-mark" aria-hidden="true">◈</span><span id="tb-title" class="rv-app"></span></div>
+  <div id="view-ctl" class="rv-group" role="group" aria-label="View">
+    <button type="button" data-act="screens" class="rv-seg on">Screens</button>
+    <button type="button" data-act="overview" class="rv-seg">Overview</button>
+    <button type="button" data-act="diagrams" class="rv-seg">Diagrams</button>
+    <button type="button" data-act="components" class="rv-seg">Components</button>
   </div>
+  <div class="rv-group rv-screens">
+    <button type="button" data-act="prev" aria-label="Previous screen" class="rv-icon">◀</button>
+    <select id="screen-select" aria-label="Screen" class="rv-select"></select>
+    <button type="button" data-act="next" aria-label="Next screen" class="rv-icon">▶</button>
+  </div>
+  <div id="dev-ctl" class="rv-group" role="group" aria-label="Device">
+    <button type="button" data-dev="all" class="rv-seg">All</button><button type="button" data-dev="desktop" class="rv-seg">Desktop</button><button type="button" data-dev="tablet" class="rv-seg">Tablet</button><button type="button" data-dev="mobile" class="rv-seg">Mobile</button>
+  </div>
+  <div id="zoom-ctl" class="rv-group rv-zoom" role="group" aria-label="Zoom">
+    <button type="button" data-act="zoom-out" aria-label="Zoom out (-)" class="rv-icon">−</button>
+    <button type="button" data-act="zoom-fit" id="zoom-label" class="rv-seg">Fit</button>
+    <button type="button" data-act="zoom-100" class="rv-seg">100 percent</button>
+    <button type="button" data-act="zoom-in" aria-label="Zoom in (+)" class="rv-icon">+</button>
+  </div>
+  <div class="rv-spacer"></div>
+  <button id="c-mode" type="button" class="rv-btn cmode" aria-pressed="false" title="Comment mode (C)">Comments <span id="c-count" class="rv-n">0</span></button>
+  <button type="button" data-act="export" class="rv-btn" title="Export comments as markdown">Export</button>
+  <button id="s-sheet-toggle" type="button" class="rv-btn sheet-toggle" aria-pressed="false" aria-controls="s-comments-panel">Comments <span id="c-count-m" class="rv-n">0</span></button>
+  <label class="rv-check"><input type="checkbox" id="anno-toggle" checked> Notes</label>
+  <label id="thumb-ctl" class="rv-check">Thumbnails <input type="range" id="thumb-zoom" min="0.15" max="0.6" step="0.05" aria-label="Thumbnail size"></label>
+  <span id="c-warn" class="rv-warn hidden">Can't save in this browser — export before closing the page</span>
+  <span id="c-hint" class="rv-hint hidden">Comment mode on · Click a component to attach a comment · C toggles · Esc clears</span>
 </div>
 
 <div id="overview" class="view p-6"><div id="modules" class="space-y-8"></div></div>
@@ -77,18 +79,22 @@
 <div id="single" class="view p-6">
   <div class="flex gap-6 items-start">
     <div id="sg-wrap" class="zoom-wrap flex-1 min-w-0"><div id="sg-outer"><div id="sg-inner" class="zoom-inner"></div></div></div>
-    <aside class="w-80 shrink-0 bg-white rounded-lg p-4 text-sm overflow-y-auto" style="max-height:calc(100vh - var(--tbh,48px) - 48px)">
-      <h2 id="s-title" class="font-semibold text-base"></h2>
-      <p id="s-meta" class="text-slate-500 text-xs mb-3"></p>
-      <div id="s-notes" class="space-y-1"></div>
-      <hr class="my-4">
-      <div class="flex items-center justify-between mb-2"><h3 class="font-semibold">Comments</h3>
-        <button class="text-xs underline" data-act="add-general">+ Comment on whole page</button></div>
-      <p id="s-count" class="text-xs text-slate-500 mb-1"></p>
-      <p id="s-missing" class="text-xs text-red-700 mb-1 hidden"></p>
-      <p class="text-xs text-slate-500 mb-2">Comment mode: click a component to add a comment · Tab to pick with the keyboard</p>
-      <div id="s-comments" class="space-y-2"></div>
-    </aside>
+    <div id="sg-warn" class="canvas-warn hidden" role="status"></div>
+    <aside id="s-comments-panel" class="rv-panel" aria-label="Comments">
+    <div class="rv-panel-head">
+      <div class="rv-panel-title"><h2>Comments</h2><span id="s-count" class="rv-count"></span></div>
+      <div class="c-filters" role="group" aria-label="Comment filter">
+        <button type="button" data-cf="open" aria-pressed="true">Open</button>
+        <button type="button" data-cf="done" aria-pressed="false">Done</button>
+        <button type="button" data-cf="all" aria-pressed="false">All</button>
+      </div>
+      <p class="rv-meta" id="s-meta"></p>
+      <p id="s-missing" class="rv-missing hidden"></p>
+      <details class="rv-notes"><summary>Notes</summary><div id="s-notes"></div></details>
+      <p class="rv-help">Comment mode: click a component to add a comment · Tab to pick with the keyboard</p>
+    </div>
+    <div id="s-comments" class="rv-list"></div>
+  </aside>
   </div>
 </div>
 
@@ -266,10 +272,15 @@
     try { comments = JSON.parse(localStorage.getItem(STORE) || '[]'); } catch { $('c-warn').classList.remove('hidden'); }
     function save() {
       try { localStorage.setItem(STORE, JSON.stringify(comments)); } catch { $('c-warn').classList.remove('hidden'); }
-      $('c-count').textContent = comments.filter(c => !c.done).length;
+      const open = comments.filter(c => !c.done).length;
+      $('c-count').textContent = open;
+      const m = $('c-count-m');
+      if (m) m.textContent = open;
     }
     const keyOf = () => current ? 'screen:' + current : currentDiagram != null ? 'diagram:' + diagrams[currentDiagram].title : null;
+    let commentFilter = 'open';
     const listFor = key => comments.filter(c => c.key === key);
+    const shownFor = list => list.filter(c => commentFilter === 'all' ? true : commentFilter === 'done' ? c.done : !c.done);
     const TYPES = ['Fix', 'Question', 'Add'];
     const esc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
     const STABLE = /^(wf-|mk-)/;
@@ -323,19 +334,26 @@
         const byId = frame.querySelector('#' + CSS.escape(comp.id));
         if (byId) return byId;
       }
+      const labelMatches = el => (el.getAttribute('aria-label') || el.innerText || '').replace(/\s+/g, ' ').trim().startsWith((comp.label || '').slice(0, 24));
       const entries = Object.entries(comp.data || {});
       if (entries.length) {
         const candidates = [...frame.querySelectorAll(comp.tag || '*')].filter(el =>
           entries.every(([name, value]) => el.getAttribute(name) === value));
-        if (candidates.length) return candidates[0];
+        if (candidates.length === 1) return candidates[0];
+        const named = candidates.find(labelMatches);
+        if (named) return named;
       }
       if (comp.classes && comp.classes.length) {
         const sel = (comp.tag || '*') + '.' + comp.classes.map(c => CSS.escape(c)).join('.');
         const byClass = [...frame.querySelectorAll(sel)];
         if (byClass.length === 1) return byClass[0];
         if (byClass.length > 1) {
-          // Several matches: prefer the one whose label still says what the comment was about.
-          return byClass.find(el => (el.getAttribute('aria-label') || el.innerText || '').replace(/\s+/g, ' ').trim().startsWith((comp.label || '').slice(0, 24))) || byClass[0];
+          // Several matches: only a label that still names the component is good enough; otherwise
+          // fall through to the selector, and report missing rather than pin the wrong element.
+          const named = byClass.find(labelMatches);
+          if (named) return named;
+        } else {
+          return byClass[0];
         }
       }
       if (comp.selector) {
@@ -360,6 +378,11 @@
       const el = resolveComponent(c.component, frame);
       if (!el) return c.x != null && c.y != null ? { x: c.x, y: c.y, missing: true } : { x: 50, y: 50, missing: true };
       const fr = frame.getBoundingClientRect(), r = el.getBoundingClientRect();
+      // A hidden component (display:none, a frame hidden by the device filter) has an empty rect;
+      // that is a missing point, not the corner of the frame.
+      if (r.width === 0 || r.height === 0 || fr.width === 0 || fr.height === 0) {
+        return c.x != null && c.y != null ? { x: c.x, y: c.y, missing: true } : { x: 50, y: 50, missing: true };
+      }
       return { x: +(((r.left + r.width / 2) - fr.left) / fr.width * 100).toFixed(1), y: +(((r.top + r.height / 2) - fr.top) / fr.height * 100).toFixed(1), missing: false };
     }
 
@@ -385,16 +408,17 @@
       const frame = c.frameIndex != null ? framesInStage()[c.frameIndex] : null;
       const missing = Boolean(c.component) && !resolveComponent(c.component, frame);
       const chip = c.component ? componentChip(c.component) : '';
-      return `<div class="c-item border rounded p-2 space-y-1 ${c.id === selCid ? 'sel' : ''}" data-cid="${c.id}">
+      return `<div class="c-item border rounded p-2 space-y-1 ${c.id === selCid ? 'sel' : ''} ${missing ? 'lost' : ''}" data-cid="${c.id}">
         <div class="flex items-center gap-2 text-xs"><span class="pin-tag ${c.done ? 'done' : ''}">${n}</span>
           <span class="text-slate-500 truncate" title="${esc(where)}">${esc(where)}</span>
           <time class="ml-auto text-slate-400" datetime="${esc(c.at || '')}">${esc(fmtAt(c.at))}</time>
           <button class="text-slate-500 underline" data-c="open">Open</button>
           <button class="text-slate-500 underline" data-c="copy">Copy text</button>
           <button class="text-slate-400 hover:text-red-600" data-c="del" aria-label="Delete comment">✕</button></div>
-        ${chip ? `<p class="m-0 text-[11px] text-slate-600 break-all" data-comp>${esc(chip)}${missing ? ` — <b class="text-red-700">Can't find this component</b><br><span class="text-slate-500">it may have been renamed or removed. The comment is kept.</span>` : ''}</p>` : ''}
+        ${chip ? `<span class="c-anchor" data-comp><b>${esc(c.component.classes?.length ? c.component.classes.join('.') : c.component.tag)}</b> · ${esc(c.component.label || '—')}${c.component.id ? ` <span class="c-id">#${esc(c.component.id)}</span>` : ''}</span>` : ''}
+        ${missing ? `<p class="c-warn" role="status">⚠ <span><b>Can't find this component</b> — it may have been renamed or removed. The comment is kept.</span></p>` : ''}
         <div class="flex items-center gap-2 text-xs">
-          <select data-c="type" class="border rounded px-1 py-0.5">${TYPES.map(t => `<option ${t === c.type ? 'selected' : ''}>${t}</option>`).join('')}</select>
+          <select data-c="type" class="border rounded px-1 py-0.5">${[...new Set([...TYPES, c.type])].map(t => `<option ${t === c.type ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>
           <label class="flex items-center gap-1"><input type="checkbox" data-c="done" ${c.done ? 'checked' : ''}> Mark done</label></div>
         <textarea data-c="text" rows="3" class="w-full border rounded p-1.5 text-sm" placeholder="What should change and how, e.g. move the button to the top right, add a phone field">${esc(c.text)}</textarea>
       </div>`;
@@ -403,18 +427,34 @@
       document.querySelectorAll('.c-item').forEach(e => e.classList.toggle('sel', e.dataset.cid === selCid));
       document.querySelectorAll('.pin').forEach(e => e.classList.toggle('sel', e.dataset.cid === selCid));
     }
+    document.addEventListener('click', e => {
+      const f = e.target.closest('[data-cf]');
+      if (!f) return;
+      commentFilter = f.dataset.cf;
+      document.querySelectorAll('[data-cf]').forEach(b => b.setAttribute('aria-pressed', String(b === f)));
+      refreshComments();
+    });
+    $('s-sheet-toggle').onclick = () => {
+      const open = document.body.classList.toggle('sheet-open');
+      $('s-sheet-toggle').setAttribute('aria-pressed', String(open));
+    };
     function refreshComments() {
       const key = keyOf(); if (!key) return;
-      const list = listFor(key), wrap = current ? $('s-comments') : $('dg-comments');
-      wrap.innerHTML = list.length ? list.map((c, i) => commentHTML(c, i + 1)).join('') : '<p class="text-slate-400 text-xs">No comments yet</p>';
-      const openN = list.filter(c => !c.done).length;
+      const all = listFor(key), list = shownFor(all), wrap = current ? $('s-comments') : $('dg-comments');
+      wrap.innerHTML = list.length ? list.map(c => commentHTML(c, all.indexOf(c) + 1)).join('') : '<p class="text-slate-400 text-xs">No comments yet</p>';
+      const openN = all.filter(c => !c.done).length;
       const count = $('s-count');
-      if (count) count.textContent = `${list.length} comment${list.length === 1 ? '' : 's'} · ${openN} open`;
-      const missingN = current ? list.filter(c => c.component && !resolveComponent(c.component, framesInStage()[c.frameIndex])).length : 0;
+      if (count) count.textContent = `${all.length} comment${all.length === 1 ? '' : 's'} · ${openN} open`;
+      const missingN = current ? all.filter(c => c.component && !resolveComponent(c.component, framesInStage()[c.frameIndex])).length : 0;
       const missEl = $('s-missing');
       if (missEl) {
         missEl.classList.toggle('hidden', missingN === 0);
         missEl.textContent = missingN === 1 ? '1 comment cannot find its component' : `${missingN} comments cannot find their components`;
+      }
+      const warn = $('sg-warn');
+      if (warn) {
+        warn.classList.toggle('hidden', missingN === 0);
+        warn.textContent = missingN === 1 ? "⚠ 1 comment cannot find its component" : `⚠ ${missingN} comments cannot find their components`;
       }
       wrap.querySelectorAll('[data-cid]').forEach(el => {
         const c = comments.find(x => x.id === el.dataset.cid);
@@ -517,9 +557,6 @@
         if (k.startsWith('screen:')) {
           const id = k.slice(7);
           md += `\n## [${id}] ${tplById(id)?.dataset.title || '(screen removed)'}\n`;
-          // The component line follows the screen line, as the design-kit contract asks.
-          const comps = [...new Set(listFor(k).map(c => c.component).filter(Boolean).map(componentChip))];
-          if (comps.length) md += `Component: ${comps.join(' · ')}\n`;
         }
         else md += `\n## Diagram: ${k.slice(8)}\n`;
         listFor(k).forEach((c, i) => {
@@ -555,10 +592,14 @@
     });
     function setView(v) {
       document.querySelectorAll('.view').forEach(e => e.classList.toggle('active', e.id === v));
-      $('zoom-ctl').style.display = v === 'overview' ? 'none' : '';
-      $('thumb-ctl').style.display = v === 'overview' ? '' : 'none';
-      $('dev-ctl').style.display = v === 'diagrams' || v === 'components' ? 'none' : '';
-      if (v === 'components') { $('zoom-ctl').style.display = 'none'; $('thumb-ctl').style.display = 'none'; }
+      const show = (id, on) => { const el = $(id); if (el) el.style.display = on ? '' : 'none'; };
+      show('zoom-ctl', v !== 'overview' && v !== 'components');
+      show('thumb-ctl', v === 'overview');
+      show('dev-ctl', v !== 'diagrams' && v !== 'components');
+      document.querySelectorAll('#view-ctl [data-act]').forEach(b => {
+        const name = b.dataset.act;
+        b.classList.toggle('on', name === v || (name === 'screens' && (v === 'single')));
+      });
       window.scrollTo(0, 0);
     }
     function showOverview() {
@@ -586,7 +627,7 @@
       const changed = current !== id;
       current = id; currentDiagram = null; sel.value = id;
       $('sg-inner').innerHTML = ''; $('sg-inner').appendChild(t.content.cloneNode(true)); markEmptyStage();
-      $('s-title').textContent = t.dataset.title;
+      const titleEl = $('s-title'); if (titleEl) titleEl.textContent = t.dataset.title;
       $('s-meta').textContent = `#${t.id} · ${t.dataset.module || ''} · ${t.dataset.device || 'desktop'}`;
       const notes = (t.dataset.notes || '').split('|').filter(Boolean);
       $('s-notes').innerHTML = notes.length ? notes.map((n, i) => `<p><span class="anno">${i + 1}</span> ${esc(n)}</p>`).join('') : '<p class="text-slate-400">No notes</p>';
@@ -654,7 +695,7 @@
 
     /* ---------- 8. Wiring ---------- */
     const actions = {
-      overview: showOverview, diagrams: () => showDiagrams(), components: showComponents, prev: () => step(-1), next: () => step(1),
+      screens: () => showScreen(current || ids[0]), overview: showOverview, diagrams: () => showDiagrams(), components: showComponents, prev: () => step(-1), next: () => step(1),
       export: () => { $('export-text').value = exportMarkdown(); $('export').showModal(); },
       'add-general': () => newComment({ frame: null }),
       'clear-done': () => { comments = comments.filter(c => !c.done); save(); $('export-text').value = exportMarkdown(); refreshComments(); },
