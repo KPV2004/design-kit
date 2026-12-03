@@ -391,7 +391,7 @@
         id: el.id || null,
         classes,
         data,
-        label: fieldLabel(el) || classes.join('.') || el.tagName.toLowerCase(),
+        label: fieldLabel(el),
         selector: selectorFor(el, root),
       };
     }
@@ -784,7 +784,7 @@
           <div class="c-top"><span class="c-pin-no">${i + 1}</span><span class="c-tag ${c.type.toLowerCase()}">${escHtml(c.type)}</span>
             <span class="c-who">${escHtml(c.frame || 'screen')}</span>
             <time class="c-time" datetime="${escHtml(c.at || '')}">${escHtml(fmtAt(c.at))}</time></div>
-          ${comp ? `<span class="c-anchor" data-mcomp><b>${escHtml(comp.classes && comp.classes.length ? comp.classes.join('.') : comp.tag)}</b> · ${escHtml(comp.label || '—')}${comp.id ? ` <span class="c-id">#${escHtml(comp.id)}</span>` : ''}</span>` : ''}
+          ${comp ? `<span class="c-anchor" data-mcomp><b>${escHtml(comp.classes && comp.classes.length ? comp.classes.join('.') : comp.tag)}</b>${comp.label ? ` · ${escHtml(comp.label)}` : ''}${comp.id ? ` <span class="c-id">#${escHtml(comp.id)}</span>` : ''}</span>` : ''}
           ${missing ? `<p class="c-warn" role="status">⚠ <span><b>Can't find this component</b> — it may have been renamed or removed. The comment is kept.</span></p>` : ''}
           <div class="c-actions">
             <select data-mc="type">${[...new Set([...TYPES, c.type])].map(t => `<option ${t === c.type ? 'selected' : ''}>${escHtml(t)}</option>`).join('')}</select>

@@ -265,14 +265,16 @@ def regression_checks(browser, kind, uri):
         wf_input.click(); pg.wait_for_timeout(400)
         check(not pg.is_visible('#s-missing'), 'an input comment is already missing in the UI')
         comp = (pg.evaluate("JSON.parse(localStorage.getItem('wf-feedback:'+location.pathname)||'[]')")[0] or {}).get('component') or {}
-        check(bool(comp.get('label')) and comp.get('label') != input_text,
+        check(comp.get('label', '') != input_text,
               'the field label is taken from the sample text/value instead of the field')
         pg.reload(wait_until='commit'); pg.wait_for_function("document.readyState !== 'loading'"); pg.wait_for_timeout(1500)
         pg.evaluate("document.querySelector('#sg-inner .frame-desktop .wf-input').textContent='changed after reload'")
         check(not pg.is_visible('#s-missing'), 'an input comment is missing in the UI after reload')
         pg.click('[data-act=export]'); pg.wait_for_timeout(200)
-        check("(Can't find this component)" not in pg.input_value('#export-text'),
-              'export marks a visible input comment as missing')
+        md = pg.input_value('#export-text')
+        check("(Can't find this component)" not in md, 'export marks a visible input comment as missing')
+        check('wf-input · wf-input' not in md and '· —' not in md,
+              'a component without a field label repeats its class as the label')
         pg.keyboard.press('Escape')
 
         # DK31-05: 375 must not scroll the page sideways
@@ -348,9 +350,11 @@ def regression_checks(browser, kind, uri):
         check(not c0.get('id') and not (c0.get('data') or {}), 'the no-id component unexpectedly has an id/data identity')
         pg.reload(wait_until='commit'); pg.wait_for_function("document.readyState !== 'loading'"); pg.wait_for_timeout(2200)
         check(not pg.is_visible('#c-missing'), 'a no-id/data mock component is missing after reload')
+        check('· —' not in pg.inner_text('#c-list'), 'a mock component without a field label shows an empty label dash')
         pg.click('#c-export'); pg.wait_for_timeout(200)
-        check("(Can't find this component)" not in pg.input_value('#c-export-text'),
-              'export marks a no-id/data mock component as missing')
+        md = pg.input_value('#c-export-text')
+        check("(Can't find this component)" not in md, 'export marks a no-id/data mock component as missing')
+        check('mk-switch · mk-switch' not in md, 'the mock export repeats a class as the label')
         pg.click('#c-close-export')
 
         # DK31-01 (mock): hiding a commented component updates the panel counter and the warning

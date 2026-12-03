@@ -354,7 +354,8 @@
         if (a.name.startsWith('data-') && !a.name.startsWith('data-c') && a.name !== 'data-frame' && !runtimeData(a.name)) data[a.name] = a.value;
       }
       const classes = [...el.classList].filter(stableClass).sort();
-      const label = fieldLabel(el) || classes.join('.') || el.tagName.toLowerCase();
+      // No field name: the chip/export show the class alone, not the class twice as a label.
+      const label = fieldLabel(el);
       return {
         tag: el.tagName.toLowerCase(),
         id: el.id || null,
@@ -465,7 +466,7 @@
           <button class="text-slate-500 underline" data-c="open">Open</button>
           <button class="text-slate-500 underline" data-c="copy">Copy text</button>
           <button class="text-slate-400 hover:text-red-600" data-c="del" aria-label="Delete comment">✕</button></div>
-        ${chip ? `<span class="c-anchor" data-comp><b>${esc(c.component.classes?.length ? c.component.classes.join('.') : c.component.tag)}</b> · ${esc(c.component.label || '—')}${c.component.id ? ` <span class="c-id">#${esc(c.component.id)}</span>` : ''}</span>` : ''}
+        ${chip ? `<span class="c-anchor" data-comp><b>${esc(c.component.classes?.length ? c.component.classes.join('.') : c.component.tag)}</b>${c.component.label ? ` · ${esc(c.component.label)}` : ''}${c.component.id ? ` <span class="c-id">#${esc(c.component.id)}</span>` : ''}</span>` : ''}
         ${missing ? `<p class="c-warn" role="status">⚠ <span><b>Can't find this component</b> — it may have been renamed or removed. The comment is kept.</span></p>` : ''}
         <div class="flex items-center gap-2 text-xs">
           <select data-c="type" class="border rounded px-1 py-0.5">${[...new Set([...TYPES, c.type])].map(t => `<option ${t === c.type ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>
