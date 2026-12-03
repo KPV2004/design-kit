@@ -248,6 +248,11 @@ def regression_checks(browser, kind, uri):
         pg.keyboard.press('Enter'); pg.wait_for_timeout(300)
         stored = pg.evaluate("JSON.parse(localStorage.getItem('wf-feedback:'+location.pathname)||'[]')")
         check(len(stored) == 1 and bool(stored[0].get('component')), 'Enter on a picked component adds no comment')
+        comp = stored[0].get('component') or {}
+        check('pick' not in comp.get('classes', []) and 'data-wf-tab' not in (comp.get('data') or {}),
+              'the pick-time class/data are saved into the comment')
+        pg.reload(wait_until='commit'); pg.wait_for_function("document.readyState !== 'loading'"); pg.wait_for_timeout(1600)
+        check(not pg.is_visible('#s-missing'), 'a comment made with Tab/Enter is missing after reload')
 
         # DK31-05: 375 must not scroll the page sideways
         pg.set_viewport_size({'width': 375, 'height': 812}); pg.wait_for_timeout(400)
@@ -306,6 +311,12 @@ def regression_checks(browser, kind, uri):
         pg.keyboard.press('Enter'); pg.wait_for_timeout(500)
         stored = pg.evaluate("JSON.parse(localStorage.getItem('mk-feedback:'+location.pathname)||'[]')")
         check(len(stored) == 1 and bool(stored[0].get('component')), 'Enter on a picked mock component adds no comment')
+        comp = stored[0].get('component') or {}
+        check('mk-pick' not in comp.get('classes', []) and 'data-mk-tab' not in (comp.get('data') or {}),
+              'the mock pick-time class/data are saved into the comment')
+        pg.reload(wait_until='commit'); pg.wait_for_function("document.readyState !== 'loading'"); pg.wait_for_timeout(2200)
+        check(not pg.is_visible('#c-missing'), 'a mock comment made with Tab/Enter is missing after reload')
+        check('lost' not in (pg.get_attribute('#c-list .c-card', 'class') or ''), 'a mock comment made with Tab/Enter is flagged lost after reload')
 
         # DK31-05: 375 must not scroll the page sideways
         pg.set_viewport_size({'width': 375, 'height': 812}); pg.wait_for_timeout(500)
@@ -316,9 +327,11 @@ def regression_checks(browser, kind, uri):
 
 def goto_ready(pg, url):
     """file:// pages finish before Playwright attaches its load listener when resources are blocked;
-    commit + a readyState wait is stable and still waits for the engine script to run."""
+    commit + a readyState wait is stable and still waits for the engine script to run.
+    Poll on a timer, not requestAnimationFrame: Chromium throttles rAF on background pages, which
+    made this wait time out when several pages were open in one run."""
     pg.goto(url, wait_until='commit')
-    pg.wait_for_function("document.readyState !== 'loading'")
+    pg.wait_for_function("document.readyState !== 'loading'", polling=100)
 
 
 def main():

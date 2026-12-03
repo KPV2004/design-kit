@@ -283,8 +283,15 @@
     const shownFor = list => list.filter(c => commentFilter === 'all' ? true : commentFilter === 'done' ? c.done : !c.done);
     const TYPES = ['Fix', 'Question', 'Add'];
     const esc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+    // Comment ids go into selectors; only the generated shape is allowed, never raw user data.
+    const SAFE_ID = /^[A-Za-z0-9_-]+$/;
+    const cardFor = id => SAFE_ID.test(String(id)) ? document.querySelector(`.c-item[data-cid="${id}"]`) : null;
     const STABLE = /^(wf-|mk-)/;
     const HOVERCLASS = 'comp-hover';
+    // Classes/attributes the engine adds while picking or hovering are not part of the design.
+    const RUNTIME_CLASS = /^(pick|wf-pick|mk-pick|comp-hover|wf-comp-hover|mk-comp-hover)$/;
+    const stableClass = c => STABLE.test(c) && !RUNTIME_CLASS.test(c);
+    const runtimeData = n => n === 'data-wf-tab' || n === 'data-mk-tab';
 
     /** The fallback path: tag + classes, one nth-of-type step per ancestor, up to the frame. */
     function selectorFor(el, frame) {
@@ -292,7 +299,7 @@
       let node = el;
       while (node && node !== frame && node.nodeType === 1 && parts.length < 6) {
         let part = node.tagName.toLowerCase();
-        const cls = [...node.classList].filter(c => STABLE.test(c));
+        const cls = [...node.classList].filter(stableClass);
         if (cls.length) part += '.' + cls.map(c => CSS.escape(c)).join('.');
         else if (node.id) part = '#' + CSS.escape(node.id);
         else {
@@ -313,14 +320,14 @@
       if (!el || el === frame) return null;
       const data = {};
       for (const a of el.attributes) {
-        if (a.name.startsWith('data-') && !a.name.startsWith('data-c') && a.name !== 'data-frame') data[a.name] = a.value;
+        if (a.name.startsWith('data-') && !a.name.startsWith('data-c') && a.name !== 'data-frame' && !runtimeData(a.name)) data[a.name] = a.value;
       }
       const label = (el.getAttribute('aria-label') || el.getAttribute('alt') || el.innerText || '')
         .replace(/\s+/g, ' ').trim().slice(0, 60);
       return {
         tag: el.tagName.toLowerCase(),
         id: el.id || null,
-        classes: [...el.classList].filter(c => STABLE.test(c)).sort(),
+        classes: [...el.classList].filter(stableClass).sort(),
         data,
         label,
         selector: selectorFor(el, frame),
@@ -403,7 +410,7 @@
       const key = keyOf(); if (!key) return;
       const c = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), key, type: 'Fix', text: '', done: false, at: new Date().toISOString(), ...extra };
       comments.push(c); selCid = c.id; save(); refreshComments();
-      setTimeout(() => document.querySelector(`[data-cid="${c.id}"] textarea`)?.focus(), 0);
+      setTimeout(() => cardFor(c.id)?.querySelector('textarea')?.focus(), 0);
     }
     function nearText(el) {
       let s = (el.innerText || '').replace(/\s+/g, ' ').trim();
@@ -479,7 +486,7 @@
         el.querySelector('[data-c=open]').onclick = () => {
           selCid = c.id; highlight();
           document.querySelector('#sg-inner .pin[data-cid="' + c.id + '"]')?.scrollIntoView({ block: 'center' });
-          document.querySelector(`.c-item[data-cid="${c.id}"] textarea`)?.focus();
+          cardFor(c.id)?.querySelector('textarea')?.focus();
         };
         el.querySelector('[data-c=copy]').onclick = async e => {
           const btn = e.currentTarget;
@@ -509,7 +516,7 @@
         pin.setAttribute('aria-label', pin.title);
         pin.onclick = e => {
           e.stopPropagation(); selCid = c.id; highlight();
-          document.querySelector(`.c-item[data-cid="${c.id}"] textarea`)?.focus();
+          cardFor(c.id)?.querySelector('textarea')?.focus();
         };
         frame.appendChild(pin);
       });

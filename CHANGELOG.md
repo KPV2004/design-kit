@@ -15,6 +15,12 @@
 - Components the engine builds at runtime (the component gallery, e.g. `#g-nt`) resolve correctly and no longer read as `Can't find this component` in the panel or the export.
 - **Tab/Enter pick is implemented**, matching the hint: Tab walks components, Enter attaches a comment to the focused one (wireframe and mock, 375 included).
 - At 375 the page no longer scrolls sideways (wireframe 670px, mock 1040px → 375px): thumbnails clip in their card, the mock stage fits the frame, and the device/panel keeps its own scroll.
+- `wireframes.html` / `mock.html` no longer throw `tailwind is not defined` when the Tailwind CDN is blocked (offline or a test that aborts external requests); the config script is guarded.
+- Pick-time state (`mk-pick`/`wf-pick` classes and `data-wf-tab`/`data-mk-tab`) is no longer saved as part of a component, so a comment made with Tab/Enter still resolves after a reload instead of reading as missing.
+- The mock's shell↔iframe messages now check `event.source` (and `event.origin` when served over http(s)) and post with a concrete target origin (`'*'` only on `file://`); a `comment-focus` id is validated (`A-Za-z0-9_-`) before it is used in a selector.
+
+### Known limitations
+- The wireframe toolbar wraps to two rows at 1440 when both Notes and Thumbnails are shown (the mock toolbar stays on one row).
 
 ### Tests
 - Browser tests cover add / edit / delete / Done, a layout change that keeps the comment attached, a removed component, export, legacy coordinates, and the pin staying on its component at 375 for both engines.

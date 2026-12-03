@@ -141,6 +141,12 @@
   const ids = screens.map(s => s.id);
   const byId = id => screens.find(s => s.id === id);
   const firstId = () => ids.includes(location.hash.slice(1)) ? location.hash.slice(1) : ids[0];
+  // On file:// the origin is opaque ("null"), so '*' is the only target; over http(s) pin both
+  // the target origin and the event source to this page and its own iframe.
+  const FILE = location.protocol === 'file:';
+  const TARGET = FILE ? '*' : location.origin;
+  const SAFE_ID = /^[A-Za-z0-9_-]+$/;
+  const cardFor = id => SAFE_ID.test(String(id)) ? document.querySelector(`[data-mcid="${id}"]`) : null;
 
     // Component gallery — every mk-* component with copyable markup. Icons come from the project's
     // `icons` map (add/edit/delete/search/retry/empty) so the gallery never introduces a second set.
@@ -316,9 +322,10 @@
       applyState(curState);
       window.scrollTo(0, 0);
       if (location.hash !== '#' + id) history.replaceState(null, '', '#' + id);
-      parent.postMessage({ type: 'screen', id }, '*');
+      parent.postMessage({ type: 'screen', id }, TARGET);
     };
     window.addEventListener('message', e => {
+      if (e.source !== window.parent || (!FILE && e.origin !== location.origin)) return;
       const d = e.data || {};
       if (d.type === 'go') showScreen(d.id);
       if (d.type === 'state') applyState(d.value);
@@ -331,13 +338,16 @@
 
     /* ---------- Component comments inside the frame ---------- */
     const STABLE = /^(wf-|mk-)/;
+    const RUNTIME_CLASS = /^(pick|wf-pick|mk-pick|comp-hover|wf-comp-hover|mk-comp-hover)$/;
+    const stableClass = c => STABLE.test(c) && !RUNTIME_CLASS.test(c);
+    const runtimeData = n => n === 'data-wf-tab' || n === 'data-mk-tab';
     let commentMode = false, pins = [];
     const active = () => document.querySelector('.screen.active');
     function selectorFor(el, root) {
       const parts = []; let node = el;
       while (node && node !== root && node.nodeType === 1 && parts.length < 6) {
         let part = node.tagName.toLowerCase();
-        const cls = [...node.classList].filter(c => STABLE.test(c) && c !== 'mk-comp-hover');
+        const cls = [...node.classList].filter(stableClass);
         if (cls.length) part += '.' + cls.map(c => CSS.escape(c)).join('.');
         else if (node.id) part = '#' + CSS.escape(node.id);
         parts.unshift(part); node = node.parentElement;
@@ -347,11 +357,11 @@
     function componentOf(el, root) {
       if (!el || el === root) return null;
       const data = {};
-      for (const a of el.attributes) if (a.name.startsWith('data-') && !a.name.startsWith('data-c') && a.name !== 'data-state') data[a.name] = a.value;
+      for (const a of el.attributes) if (a.name.startsWith('data-') && !a.name.startsWith('data-c') && a.name !== 'data-state' && !runtimeData(a.name)) data[a.name] = a.value;
       return {
         tag: el.tagName.toLowerCase(),
         id: el.id || null,
-        classes: [...el.classList].filter(c => STABLE.test(c) && c !== 'mk-comp-hover').sort(),
+        classes: [...el.classList].filter(stableClass).sort(),
         data,
         label: (el.getAttribute('aria-label') || el.getAttribute('alt') || el.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 60),
         selector: selectorFor(el, root),
@@ -417,12 +427,12 @@
         b.textContent = i + 1;
         b.title = missing ? `Comment ${i + 1} — Can't find this component` : `Comment ${i + 1}${p.component ? ' on ' + chip(p.component) : ''}`;
         b.setAttribute('aria-label', b.title);
-        b.onclick = e => { e.stopPropagation(); parent.postMessage({ type: 'comment-focus', id: p.id }, '*'); };
+        b.onclick = e => { e.stopPropagation(); parent.postMessage({ type: 'comment-focus', id: p.id }, TARGET); };
         layer.appendChild(b);
       });
       // The shell cannot read this frame's DOM (file:// iframes are cross-origin), so the
       // authoritative missing list comes from here, where the rendered elements are.
-      parent.postMessage({ type: 'pins-missing', ids: missingIds }, '*');
+      parent.postMessage({ type: 'pins-missing', ids: missingIds }, TARGET);
     }
     document.addEventListener('mousemove', e => {
       if (!commentMode) return;
@@ -446,6 +456,7 @@
       }, '*');
     }, true);
     window.addEventListener('message', e => {
+      if (e.source !== window.parent || (!FILE && e.origin !== location.origin)) return;
       const d = e.data || {};
       if (d.type === 'comment-mode') {
         commentMode = Boolean(d.value);
@@ -701,7 +712,7 @@
       current = id; missingIds = new Set(); sel.value = id; renderNotes(id); setViewport(null, false); renderComments();
       if (location.hash !== '#' + id) history.replaceState(null, '', '#' + id);
     }
-    window.showScreen = function (id) { if (!byId(id)) return; sync(id); frame.contentWindow?.postMessage({ type: 'go', id }, '*'); postPins(); };
+    window.showScreen = function (id) { if (!byId(id)) return; sync(id); frame.contentWindow?.postMessage({ type: 'go', id }, TARGET); postPins(); };
     window.step = d => showScreen(ids[(ids.indexOf(current) + d + ids.length) % ids.length]);
 
     /* ---------- Comments: same system as the wireframe, stored per mock path ---------- */
@@ -789,7 +800,7 @@
           const b = e.currentTarget; b.textContent = 'Copied'; setTimeout(() => b.textContent = 'Copy text', 1200);
         };
         el.querySelector('[data-mc=open]').onclick = () => {
-          frame.contentWindow?.postMessage({ type: 'comment-focus', id: c.id }, '*');
+          frame.contentWindow?.postMessage({ type: 'comment-focus', id: c.id }, TARGET);
           el.querySelector('textarea')?.focus();
         };
       });
@@ -805,7 +816,7 @@
       const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
       comments.push({ id, key: 'screen:' + d.screen, frame: 'screen', x: d.x, y: d.y, component: d.component, type: 'Fix', text: '', done: false, at: new Date().toISOString() });
       saveComments(); renderComments(); postPins();
-      setTimeout(() => document.querySelector(`[data-mcid="${id}"] textarea`)?.focus(), 0);
+      setTimeout(() => cardFor(id)?.querySelector('textarea')?.focus(), 0);
     }
     function exportComments() {
       const openN = comments.filter(c => !c.done).length;
@@ -841,14 +852,14 @@
       commentMode = !commentMode;
       $('c-mode').setAttribute('aria-pressed', String(commentMode));
       $('c-hint').classList.toggle('hidden', !commentMode);
-      frame.contentWindow?.postMessage({ type: 'comment-mode', value: commentMode }, '*');
+      frame.contentWindow?.postMessage({ type: 'comment-mode', value: commentMode }, TARGET);
       // Move the keyboard into the screen so Tab reaches components, not the toolbar.
       if (commentMode) frame.focus();
     };
     // Tab/Enter pressed while the toolbar still has focus go to the frame's pick handler.
     document.addEventListener('keydown', e => {
       if (!commentMode || e.target.closest('select,input,textarea,#c-panel')) return;
-      if (e.key === 'Tab') { e.preventDefault(); frame.contentWindow?.postMessage({ type: 'pick-move', dir: e.shiftKey ? -1 : 1 }, '*'); }
+      if (e.key === 'Tab') { e.preventDefault(); frame.contentWindow?.postMessage({ type: 'pick-move', dir: e.shiftKey ? -1 : 1 }, TARGET); }
     });
     $('c-export').onclick = () => { $('c-export-text').value = exportComments(); $('c-export-dialog').showModal(); };
     $('c-close-export').onclick = () => $('c-export-dialog').close();
@@ -866,10 +877,11 @@
     $('c-clear-done').onclick = () => { comments = comments.filter(c => !c.done); saveComments(); renderComments(); postPins(); $('c-export-text').value = exportComments(); };
 
     window.addEventListener('message', e => {
+      if (e.source !== frame.contentWindow || (!FILE && e.origin !== location.origin)) return;
       const d = e.data || {};
       if (d.type === 'screen' && d.id !== current && byId(d.id)) { sync(d.id); postPins(); }
       if (d.type === 'comment-add') addComment(d);
-      if (d.type === 'comment-focus') document.querySelector(`[data-mcid="${d.id}"] textarea`)?.focus();
+      if (d.type === 'comment-focus') cardFor(d.id)?.querySelector('textarea')?.focus();
       if (d.type === 'pins-missing') {
         const next = new Set(d.ids || []);
         const changed = next.size !== missingIds.size || [...next].some(id => !missingIds.has(id));
@@ -877,11 +889,11 @@
       }
     });
     frame.addEventListener('load', () => {
-      frame.contentWindow.postMessage({ type: 'state', value: $('state-select').value }, '*');
-      frame.contentWindow.postMessage({ type: 'anno', value: $('anno-toggle').checked }, '*');
-      frame.contentWindow.postMessage({ type: 'theme', value: themeSel.value }, '*');
-      frame.contentWindow.postMessage({ type: 'go', id: current }, '*');
-      frame.contentWindow.postMessage({ type: 'comment-mode', value: commentMode }, '*');
+      frame.contentWindow.postMessage({ type: 'state', value: $('state-select').value }, TARGET);
+      frame.contentWindow.postMessage({ type: 'anno', value: $('anno-toggle').checked }, TARGET);
+      frame.contentWindow.postMessage({ type: 'theme', value: themeSel.value }, TARGET);
+      frame.contentWindow.postMessage({ type: 'go', id: current }, TARGET);
+      frame.contentWindow.postMessage({ type: 'comment-mode', value: commentMode }, TARGET);
       postPins();
     });
     sel.onchange = () => showScreen(sel.value);
@@ -890,7 +902,7 @@
     const themeSel = $('theme-select');
     Object.keys(THEMES).forEach(n => { const o = document.createElement('option'); o.value = n; o.textContent = n; themeSel.appendChild(o); });
     themeSel.value = storedTheme();
-    themeSel.onchange = () => { applyTheme(themeSel.value); frame.contentWindow?.postMessage({ type: 'theme', value: themeSel.value }, '*'); };
+    themeSel.onchange = () => { applyTheme(themeSel.value); frame.contentWindow?.postMessage({ type: 'theme', value: themeSel.value }, TARGET); };
     // Realtime bridge: any --c-* change on the shell document (theme picker, live design-tool
     // edits on :root) is mirrored into the frame — CSS does not cross the iframe boundary.
     let varRaf = 0;
@@ -901,15 +913,15 @@
         const cs = getComputedStyle(document.documentElement);
         const map = {};
         for (const t of TOKEN_KEYS) { const v = cs.getPropertyValue('--c-' + t).trim(); if (v) map[t] = v; }
-        frame.contentWindow?.postMessage({ type: 'theme-vars', map }, '*');
+        frame.contentWindow?.postMessage({ type: 'theme-vars', map }, TARGET);
       });
     };
     new MutationObserver(postVars).observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
     const defaultsEl = document.getElementById('theme-defaults');
     if (defaultsEl) new MutationObserver(postVars).observe(defaultsEl, { characterData: true, childList: true, subtree: true });
     postVars();
-    $('state-select').onchange = e => frame.contentWindow.postMessage({ type: 'state', value: e.target.value }, '*');
-    $('anno-toggle').onchange = e => frame.contentWindow.postMessage({ type: 'anno', value: e.target.checked }, '*');
+    $('state-select').onchange = e => frame.contentWindow.postMessage({ type: 'state', value: e.target.value }, TARGET);
+    $('anno-toggle').onchange = e => frame.contentWindow.postMessage({ type: 'anno', value: e.target.checked }, TARGET);
     $('notes-toggle').onchange = e => shell.classList.toggle('no-notes', !e.target.checked);
     $('tb-toggle').onclick = () => { const c = tb.classList.toggle('collapsed'); $('tb-toggle').textContent = c ? '▸' : '▾'; $('tb-toggle').setAttribute('aria-expanded', String(!c)); };
     document.addEventListener('keydown', e => {
