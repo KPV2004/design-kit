@@ -135,6 +135,8 @@
   /* Overlays & feedback */
   .mk-scrim { position:fixed; inset:0; background:#0f172a80; display:flex; align-items:center; justify-content:center; padding:1rem; z-index:40; }
   .mk-scrim.mk-inline { position:absolute; border-radius:var(--mk-radius-lg); }
+  /* The host keeps an inline dialog in its own box even without Tailwind (offline, CDN blocked). */
+  .mk-inline-host { position:relative; height:16rem; }
   .mk-modal { width:min(30rem,100%); background:rgb(var(--c-bg-surface)); color:rgb(var(--c-text-body)); border-radius:.75rem; padding:1.5rem; box-shadow:0 20px 40px #0000004d; }
   .mk-menu { min-width:11rem; background:rgb(var(--c-bg-surface)); border:1px solid rgb(var(--c-border-default)); border-radius:var(--mk-radius-lg); padding:.25rem; box-shadow:0 8px 24px #00000026; }
   .mk-menu-item { display:flex; align-items:center; gap:.5rem; width:100%; min-height:2.25rem; padding:0 .625rem; border:0; border-radius:4px; background:none; color:rgb(var(--c-text-body)); font-size:.875rem; text-align:left; cursor:pointer; }

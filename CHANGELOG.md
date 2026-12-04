@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The component gallery's inline confirm dialog stays inside its own 16rem box without Tailwind (offline or CDN blocked); before, it covered the form fields above it.
 - Comment outlines and dots keep their own margin when a frame or screen uses Tailwind `space-y-*` (the utility's 16px top margin pushed the outline below its component).
 - Comment outlines sit exactly on the component box: no 5px padding, no glow ring on the selected outline, and hover or pick highlights drawn on the component edge. Outlines are placed in px inside the frame (the device bezel and padding no longer shift them) and redrawn once fonts load and whenever frame content changes size, so the first draw fits too.
 

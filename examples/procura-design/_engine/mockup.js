@@ -249,7 +249,7 @@
         ]],
         ['Overlays & feedback', [
           ['Confirm dialog (Esc closes)', `<button class="mk-btn mk-btn-danger" onclick="openDialog('g-dlg-wrap')">${ic('delete')}Delete order</button>
-<div class="relative h-64">
+<div class="mk-inline-host relative h-64">
 <div class="mk-scrim mk-inline" id="g-dlg-wrap">
   <div class="mk-modal" role="dialog" aria-modal="true" aria-labelledby="g-dlg">
     <h2 id="g-dlg" class="text-lg font-semibold mb-2">Delete PO-2611-0042?</h2>
