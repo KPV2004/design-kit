@@ -120,6 +120,11 @@ class ExportReactTest(unittest.TestCase):
         component = (self.out / "components" / "Card.tsx").read_text(encoding="utf-8")
         self.assertIn("mk-card", component)
         self.assertIn("TODO: restyle", component)
+        # The generated component must not point back at itself, and any copy
+        # reference needs its declaration.
+        self.assertNotIn("<Card", component)
+        if "copy." in component:
+            self.assertIn("const copy = {", component)
 
         manifest = json.loads((self.out / "manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["screens"][0]["file"], "screens/DemoList.tsx")
@@ -173,6 +178,34 @@ class ExportReactTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertTrue((self.out / "screens" / "AB.tsx").exists())
         self.assertTrue((self.out / "screens" / "AB2.tsx").exists())
+        first = (self.out / "screens" / "AB.tsx").read_text(encoding="utf-8")
+        second = (self.out / "screens" / "AB2.tsx").read_text(encoding="utf-8")
+        self.assertIn("export function AB(", first)
+        self.assertIn("export function AB2(", second)
+        self.assertNotIn("export function AB(", second)
+
+    def test_reserved_screen_names_get_a_suffix(self):
+        (self.root / "mock.html").write_text(
+            '<!doctype html><body><section class="screen" id="app"><div class="mk-card">App</div></section></body></html>',
+            encoding="utf-8",
+        )
+        code, err = self.run_export()
+        self.assertEqual(code, 0, err)
+        self.assertTrue((self.out / "screens" / "AppScreen.tsx").exists())
+        self.assertIn("export function AppScreen(", (self.out / "screens" / "AppScreen.tsx").read_text(encoding="utf-8"))
+
+    def test_data_screen_names_the_screen(self):
+        (self.root / "mock.html").write_text(
+            '<!doctype html><body><section class="screen" id="x:mock" data-screen="po-list"><div class="mk-card">One</div></section></body></html>',
+            encoding="utf-8",
+        )
+        code, err = self.run_export()
+        self.assertEqual(code, 0, err)
+        self.assertTrue((self.out / "screens" / "PoList.tsx").exists())
+
+    def test_scoped_package_sources_are_packages(self):
+        row = {"classes": ["mk-btn"], "component": "Button", "props": {}, "source": "@radix-ui/react-dialog", "props_column": "", "notes": ""}
+        self.assertEqual(export.source_spec(row), ("package", "@radix-ui/react-dialog"))
 
     def test_real_example_exports(self):
         self.out = Path(self.tmp.name) / "example-out"

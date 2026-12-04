@@ -165,6 +165,8 @@ def source_spec(row: dict) -> tuple[str, str]:
         return "generate", ""
     if "shadcn/ui" in row["source"]:
         return "path", source
+    if re.match(r"^@[^/]+/[^/]+$", source):
+        return "package", source
     if source.startswith("src/"):
         return "path", source
     if "/" in source:
@@ -202,6 +204,14 @@ def pascal(name: str) -> str:
     parts = re.split(r"[^A-Za-z0-9]+", name)
     out = "".join(p[:1].upper() + p[1:] for p in parts if p)
     return out or "Screen"
+
+
+RESERVED_NAMES = {"App", "Index"}
+
+
+def screen_name(raw: str) -> str:
+    name = pascal(raw)
+    return name + "Screen" if name in RESERVED_NAMES else name
 
 
 def camel_style(value: str) -> str:
@@ -383,9 +393,7 @@ def states_for(node: Node) -> list[str]:
     return found or ["default"]
 
 
-def render_screen(screen: Node, renderer: Renderer, imports: set[str], generated_names: set[str]) -> str:
-    screen_id = (screen.attrs.get("id") or "screen").split(":")[0]
-    name = pascal(screen_id)
+def render_screen(screen: Node, renderer: Renderer, imports: set[str], name: str) -> str:
     body = renderer.render(screen, "    ")
     lines: list[str] = []
     source_imports = sorted(imports)
@@ -409,10 +417,14 @@ def render_screen(screen: Node, renderer: Renderer, imports: set[str], generated
     return "\n".join(lines) + "\n"
 
 
-def render_generated_component(name: str, info: dict, renderer: Renderer, alias: str) -> str:
+def render_generated_component(name: str, info: dict, rows: list[dict], alias: str) -> str:
     row = info["row"]
     node = info["node"]
     # The generated component is the element itself, keeping its mk-* classes.
+    # Its own mapping row is removed so the element renders as markup instead of
+    # pointing back at this component.
+    others = [candidate for candidate in rows if candidate is not row]
+    renderer = Renderer(others, alias, {})
     clone = Node(node.tag, dict(node.attrs), None)
     clone.children = node.children
     for attr in ("data-cid", "data-mcid", "data-engine"):
@@ -422,12 +434,21 @@ def render_generated_component(name: str, info: dict, renderer: Renderer, alias:
         f"// Generated from the mock markup because design.md §5.1 has no Source for `{' '.join(row['classes'])}`.",
         "// TODO: restyle onto the project's components; the mk-* classes are the starting point.",
         "",
+    ]
+    if renderer.copy:
+        lines.append("const copy = {")
+        for key, value in renderer.copy.items():
+            escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+            lines.append(f'  {key}: "{escaped}",')
+        lines.append("};")
+        lines.append("")
+    lines.extend([
         f'export function {name}({{ state = "default" }}: {{ state?: string }}) {{',
         "  return (",
         *body,
         "  );",
         "}",
-    ]
+    ])
     return "\n".join(lines) + "\n"
 
 
@@ -589,18 +610,19 @@ def run(root: Path, out: Path, alias: str) -> int:
     used_generated: set[str] = set()
     screen_files: list[Path] = []
     used_names: dict[str, int] = {}
+    component_names: dict[str, int] = {}
     for screen in screens:
         renderer = Renderer(rows, alias, generated)
         imports: set[str] = set()
-        screen_id = (screen.attrs.get("id") or "screen").split(":")[0]
-        name = pascal(screen_id)
+        screen_id = (screen.attrs.get("data-screen") or screen.attrs.get("id") or "screen").split(":")[0]
+        name = screen_name(screen_id)
         if name in used_names:
             used_names[name] += 1
             name = f"{name}{used_names[name]}"
         else:
             used_names[name] = 1
         # First pass renders and collects generated components and imports.
-        content = render_screen(screen, renderer, imports, used_generated)
+        content = render_screen(screen, renderer, imports, name)
         for row_key, row in renderer.used_rows.items():
             kind, _ = source_spec(row)
             if kind == "path":
@@ -611,7 +633,7 @@ def run(root: Path, out: Path, alias: str) -> int:
             if generated[comp_name]["row"] in renderer.used_rows.values():
                 imports.add(f'import {{ {comp_name} }} from "../components/{comp_name}";')
         if imports:
-            content = render_screen(screen, renderer, imports, used_generated)
+            content = render_screen(screen, renderer, imports, name)
         path = out_screens / f"{name}.tsx"
         path.write_text(content, encoding="utf-8")
         screen_files.append(path)
@@ -634,12 +656,17 @@ def run(root: Path, out: Path, alias: str) -> int:
 
     component_files: list[Path] = []
     for comp_name, info in sorted(generated.items()):
-        renderer = Renderer(rows, alias, {})
-        content = render_generated_component(comp_name, info, renderer, alias)
-        path = out_components / f"{comp_name}.tsx"
+        file_name = comp_name
+        if file_name in component_names:
+            component_names[file_name] += 1
+            file_name = f"{file_name}{component_names[file_name]}"
+        else:
+            component_names[file_name] = 1
+        content = render_generated_component(file_name, info, rows, alias)
+        path = out_components / f"{file_name}.tsx"
         path.write_text(content, encoding="utf-8")
         component_files.append(path)
-        used_generated.add(comp_name)
+        used_generated.add(file_name)
 
     # tokens from the 3.1 exporter
     tokens_dir = out / "tokens"
@@ -674,10 +701,6 @@ def run(root: Path, out: Path, alias: str) -> int:
     for item in manifest_ok["screens"]:
         if not (out / item["file"]).exists():
             manifest_errors.append(f"manifest: missing {item['file']}")
-        if item["mapped"]:
-            text = (out / item["file"]).read_text(encoding="utf-8")
-            for mapped in item["mapped"]:
-                leftover = [c for c in mapped["class"].split() if c in text]
     errors.extend(manifest_errors)
     if errors:
         for error in errors:
