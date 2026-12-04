@@ -20,7 +20,7 @@
   <a href="#review-workflow">Review workflow</a>
 </p>
 
-![Wireframe with desktop, tablet and mobile side by side, and a pinned review comment](docs/images/wireframe-devices.png)
+![Wireframe with desktop, tablet and mobile side by side, and a review comment attached to a component](docs/images/wireframe-devices.png)
 
 ## Why
 
@@ -258,11 +258,12 @@ Open `wireframes.html` or `mock.html` from inside the folder — they need `_eng
 
 ## Review workflow
 
-1. Open `wireframes.html`, press **💬** (or `C`) and click any spot to pin a comment — choose *Fix / Add / Remove / Question*.
-2. Press **Export** → copy or download the markdown.
-3. Paste it to Claude (or drop it in `feedback/` and ask Claude Code to apply it).
+1. Open `wireframes.html` or `mock.html` and press **Comments** (or `C`). Point at a component to highlight it, then click to attach a comment to it — choose *Fix / Add / Remove / Question*. With the keyboard, **Tab** walks the components, **Enter** attaches, **Esc** leaves the mode.
+2. Each commented component gets a dashed outline that fits its box; the numbers live on the cards in the Comments panel. Hover or select a card to highlight its outline, or click an outline to select its cards.
+3. Press **Export** → copy or download the markdown. Every item names its component (`component wf-input · Username`), so it still points at the right element after the layout changes.
+4. Paste it to Claude (or drop it in `feedback/` and ask Claude Code to apply it).
 
-Claude locates each pinned element, applies the change to every affected file, answers the questions, and reports item by item. Comments are stored in your browser per file — export before moving or renaming the folder.
+Claude finds each component by its id, `data-*` attributes or classes and label, applies the change to every affected file, answers the questions, and reports item by item. If a component was renamed or removed, the comment is kept and marked *Can't find this component* instead of being dropped. Comments from older versions, pinned by position, still load and show as a small dot. Comments are stored in your browser per file — export before moving or renaming the folder.
 
 ## Repository layout
 
