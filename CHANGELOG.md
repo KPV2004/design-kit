@@ -4,7 +4,7 @@
 - Comment outlines sit exactly on the component box: no 5px padding, no glow ring on the selected outline, and hover or pick highlights drawn on the component edge. Outlines are placed in px inside the frame (the device bezel and padding no longer shift them) and redrawn once fonts load and whenever frame content changes size, so the first draw fits too.
 
 ### Added
-- **Dashed component outlines (review UI):** a comment now draws a dashed outline 5px around its component instead of a numbered pin; one outline covers every comment on that component, and the numbers stay in the panel cards. Clicking an outline selects all its cards; hover/selection thickens it and adds a halo; open/done/selected use the review mock colours (light #08717d / #647578, dark #34c5d5 / #9eacae), and an outline is tabbable with Esc clearing the selection. Legacy coordinate-only comments are small dots, labelled "No component · old pin position". A component that cannot be found has no outline; its card keeps the warning.
+- **Dashed component outlines (review UI):** a comment draws a dashed outline exactly on its component box instead of a numbered pin; one outline covers every comment on that component, and the numbers stay in the panel cards. Clicking an outline selects all its cards; hover/selection thickens the line; open/done/selected use the review mock colours (light #08717d / #647578, dark #34c5d5 / #9eacae), and an outline is tabbable with Esc clearing the selection. Legacy coordinate-only comments are small dots, labelled "No component · old pin position". A component that cannot be found has no outline; its card keeps the warning.
 - **Component comments (3.1):** a comment now stores the component it was attached to — its id, `data-*` attributes, the `wf-*`/`mk-*` classes it is made of, a human label and a CSS path as the last resort. Pins sit on that component instead of a coordinate, so the same comment works on desktop and at 375, and it follows the component when the design moves.
 - The mockup engine has the same comment system as the wireframe (localStorage per path, `mk-feedback:`), with comments, Export, Open, Mark done, Copy text and the once-only link rule unchanged.
 - Markdown export adds a `Component:` line under each `## [id]` / `## [id:mock]` heading and names the component in each item; legacy coordinate comments keep their `position (x%, y%)` line.
@@ -29,7 +29,7 @@
 - The wireframe toolbar wraps to two rows at 1440 when both Notes and Thumbnails are shown (the mock toolbar stays on one row).
 
 ### Tests
-- Browser tests cover add / edit / delete / Done, a layout change that keeps the comment attached, a removed component, export, legacy coordinates, and the pin staying on its component at 375 for both engines.
+- Browser tests cover add / edit / delete / Done, a layout change that keeps the comment attached, a removed component, export, legacy coordinates, and the outline staying on its component at 375 for both engines — including a ±1px box match on the mobile wireframe (frame padding) and the mock.
 - QA DK31-01…05: hidden-component counters and canvas warnings, removed class-only components, runtime gallery components (panel and export), Tab/Enter pick, and no horizontal page scroll at 375 for the overview, single screen and mock shell.
 
 ## 3.0.0 — 2026-11-25

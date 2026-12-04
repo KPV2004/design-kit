@@ -1160,7 +1160,7 @@ def browser_checks(files, mk_sections, all_icons=()):
             pg = b.new_page(viewport={'width': 1440, 'height': 900})
             js = []
             pg.on('pageerror', lambda e, js=js: js.append(str(e)))
-            pg.goto(files[key].resolve().as_uri())
+            pg.goto(files[key].resolve().as_uri(), wait_until='domcontentloaded')
             pg.wait_for_timeout(2500)
             for e in js:
                 err(f'{files[key].name}: JS error: {e}')
@@ -1168,7 +1168,7 @@ def browser_checks(files, mk_sections, all_icons=()):
         # Every icon name must exist in its set
         if all_icons:
             pg = b.new_page()
-            pg.goto(files['mk'].resolve().as_uri() + '?frame=1')
+            pg.goto(files['mk'].resolve().as_uri() + '?frame=1', wait_until='domcontentloaded')
             pg.wait_for_timeout(1500)
             missing = pg.evaluate("""async (names) => {
                 if (!customElements.get('iconify-icon')) return ['(iconify-icon did not load)'];
@@ -1183,7 +1183,7 @@ def browser_checks(files, mk_sections, all_icons=()):
 
         # Mermaid syntax of every diagram on the wireframe Diagrams page
         pg = b.new_page()
-        pg.goto(files['wf'].resolve().as_uri())
+        pg.goto(files['wf'].resolve().as_uri(), wait_until='domcontentloaded')
         pg.wait_for_timeout(2500)
         bad = pg.evaluate("""async () => {
             if (!window.mermaid) return [['(all)', 'Mermaid did not load']];
@@ -1201,7 +1201,7 @@ def browser_checks(files, mk_sections, all_icons=()):
         uri = files['mk'].resolve().as_uri() + '?frame=1'
         for width, label, level in ((1440, 'desktop', err), (390, 'mobile', warn)):
             pg = b.new_page(viewport={'width': width, 'height': 900})
-            pg.goto(uri)
+            pg.goto(uri, wait_until='domcontentloaded')
             pg.wait_for_timeout(2000)
             for sid, attrs in mk_sections.items():
                 if label == 'desktop' and 'data-device="mobile"' in attrs:
@@ -1219,14 +1219,14 @@ def browser_checks(files, mk_sections, all_icons=()):
 
         # Text contrast >= 4.5:1 on every mock screen in every theme (desktop width)
         pg = b.new_page(viewport={'width': 1440, 'height': 900})
-        pg.goto(uri)
+        pg.goto(uri, wait_until='domcontentloaded')
         pg.wait_for_timeout(1500)
         themes = pg.evaluate("typeof themes === 'object' ? Object.keys(themes) : ['Default']")
         pg.close()
         for theme in themes:
             pg = b.new_page(viewport={'width': 1440, 'height': 900})
             pg.add_init_script(f"localStorage.setItem('mk-theme', {theme!r})")
-            pg.goto(uri)
+            pg.goto(uri, wait_until='domcontentloaded')
             pg.wait_for_timeout(1500)
             for sid in mk_sections:
                 pg.evaluate(f"showScreen('{sid}')")

@@ -29,6 +29,15 @@ sys.path.insert(0, str(ROOT / 'skills/design-kit/scripts'))
 from verify import CONTRAST_JS  # noqa: E402
 
 
+def block_cdn(route):
+    """Serve an empty body for every external asset, with the type the page expects. Aborting some
+    of these left `document.readyState` at 'loading' in Chromium under load; an instant local
+    response is deterministic and the pages already guard a missing tailwind/mermaid/iconify."""
+    rt = route.request.resource_type
+    ct = {'script': 'application/javascript', 'stylesheet': 'text/css', 'document': 'text/html'}.get(rt, 'text/plain')
+    route.fulfill(status=200, content_type=ct, body='')
+
+
 def fail(msg):
     failures.append(msg)
     print('FAIL', msg)
@@ -84,7 +93,7 @@ def comment_checks(browser, kind, uri):
 
     pg = browser.new_page(viewport={'width': 1440, 'height': 900})
     pg.set_default_navigation_timeout(60000)
-    pg.route('https://**', lambda route: route.abort())
+    pg.route('https://**', block_cdn)
     pg.on('pageerror', lambda e, pg=pg: fail(f'JS error on {pg.url}: {e}'))
     if kind == 'wireframe':
         goto_ready(pg, f'{uri}/wireframes.html')
@@ -147,8 +156,7 @@ def comment_checks(browser, kind, uri):
         pg.click('#sg-inner .c-outline'); pg.wait_for_timeout(200)
         check(pg.eval_on_selector_all('.c-item.sel', 'els => els.length') == 2, 'clicking the outline does not select all its cards')
         check('sel' in (pg.get_attribute('#sg-inner .c-outline', 'class') or ''), 'the selected outline is not highlighted')
-        check(pg.eval_on_selector('#sg-inner .c-outline', 'e => getComputedStyle(e).borderTopWidth') == '2px', 'the selected outline is not thicker')
-        check(pg.eval_on_selector('#sg-inner .c-outline', 'e => getComputedStyle(e).boxShadow') != 'none', 'the selected outline has no halo')
+        check(pg.eval_on_selector('#sg-inner .c-outline', 'e => getComputedStyle(e).borderTopWidth') == '2.5px', 'the selected outline is not thicker')
         pg.keyboard.press('Escape'); pg.wait_for_timeout(150)
         check(pg.eval_on_selector_all('.c-item.sel', 'els => els.length') == 0, 'Esc does not clear the selection')
 
@@ -207,6 +215,16 @@ def comment_checks(browser, kind, uri):
           if(!o||!el) return false; const a=o.getBoundingClientRect(), b=el.getBoundingClientRect();
           return a.left>=b.left-10 && a.right<=b.right+10 && a.bottom>=b.top-10 && a.top<=b.bottom+10; })()""")
         check(anchored, 'the outline is not on its component at 375')
+        pg.locator('#sg-inner .frame-mobile .wf-h1').first.click(); pg.wait_for_timeout(400)
+        box = pg.evaluate("""(() => {
+          const o=document.querySelector('#sg-inner .frame-mobile .c-outline');
+          const el=document.querySelector('#sg-inner .frame-mobile .wf-h1');
+          if(!o||!el) return null;
+          const a=o.getBoundingClientRect(), b=el.getBoundingClientRect();
+          return [a.left-b.left, a.top-b.top, a.right-b.right, a.bottom-b.bottom].map(v => +v.toFixed(2));
+        })()""")
+        check(box is not None and all(abs(v) <= 1 for v in box),
+              f'the mobile-frame outline box differs from the component box: {box}')
         check(not pg.is_visible('#c-mode'), 'the duplicate Comments button is still visible on mobile')
         pg.click('#s-sheet-toggle'); pg.wait_for_timeout(300)
         check(pg.is_visible('#s-comments-panel'), 'the 375 comments sheet does not open')
@@ -215,7 +233,7 @@ def comment_checks(browser, kind, uri):
         goto_ready(pg, f'{uri}/mock.html')
         pg.wait_for_timeout(2200)
         pg.click('#c-mode')
-        pg.frame_locator('#frame').locator('.screen.active .mk-btn, .screen.active h1').first.click()
+        pg.frame_locator('#frame').locator('.screen.active .mk-btn').first.click()
         pg.wait_for_timeout(400)
         stored = pg.evaluate("JSON.parse(localStorage.getItem('mk-feedback:'+location.pathname)||'[]')")
         check(bool(stored and stored[0].get('component')), 'mock comment has no component identity')
@@ -269,10 +287,19 @@ def comment_checks(browser, kind, uri):
         # 375: outline on the component, sheet opens, one Comments button
         pg.set_viewport_size({'width': 375, 'height': 812}); pg.wait_for_timeout(700)
         frame = [f for f in pg.frames if f != pg.main_frame][0]
-        anchored = frame.evaluate("""(() => { const o=document.querySelector('.screen.active .mk-outline'); const el=document.querySelector('.screen.active .mk-btn, .screen.active h1');
+        anchored = frame.evaluate("""(() => { const o=document.querySelector('.screen.active .mk-outline'); const el=document.querySelector('.screen.active .mk-btn');
           if(!o||!el) return false; const a=o.getBoundingClientRect(), b=el.getBoundingClientRect();
           return a.left>=b.left-10 && a.right<=b.right+10 && a.bottom>=b.top-10 && a.top<=b.bottom+10; })()""")
         check(anchored, 'the mock outline is not on its component at 375')
+        box = frame.evaluate("""(() => {
+          const o=document.querySelector('.screen.active .mk-outline');
+          const el=document.querySelector('.screen.active .mk-btn');
+          if(!o||!el) return null;
+          const a=o.getBoundingClientRect(), b=el.getBoundingClientRect();
+          return [a.left-b.left, a.top-b.top, a.right-b.right, a.bottom-b.bottom].map(v => +v.toFixed(2));
+        })()""")
+        check(box is not None and all(abs(v) <= 1 for v in box),
+              f'the mock outline box differs from the component box: {box}')
         check(not pg.is_visible('#c-mode'), 'the duplicate mock Comments button is still visible on mobile')
         pg.click('#c-sheet-toggle'); pg.wait_for_timeout(300)
         check(pg.is_visible('#notes'), 'the mock 375 comments sheet does not open')
@@ -291,7 +318,7 @@ def regression_checks(browser, kind, uri):
     if kind == 'wireframe':
         pg = browser.new_page(viewport={'width': 1440, 'height': 900})
         pg.set_default_navigation_timeout(60000)
-        pg.route('https://**', lambda route: route.abort())
+        pg.route('https://**', block_cdn)
         pg.on('pageerror', lambda e, pg=pg: fail(f'JS error on {pg.url}: {e}'))
         goto_ready(pg, f'{uri}/wireframes.html'); pg.wait_for_timeout(1800)
         sid = pg.evaluate("""(() => {
@@ -399,7 +426,7 @@ def regression_checks(browser, kind, uri):
     else:
         pg = browser.new_page(viewport={'width': 1440, 'height': 900})
         pg.set_default_navigation_timeout(60000)
-        pg.route('https://**', lambda route: route.abort())
+        pg.route('https://**', block_cdn)
         pg.on('pageerror', lambda e, pg=pg: fail(f'JS error on {pg.url}: {e}'))
         goto_ready(pg, f'{uri}/mock.html'); pg.wait_for_timeout(2200)
         msid = pg.evaluate("""(() => {
@@ -522,11 +549,11 @@ def regression_checks(browser, kind, uri):
 
 def goto_ready(pg, url):
     """file:// pages finish before Playwright attaches its load listener when resources are blocked;
-    commit + a readyState wait is stable and still waits for the engine script to run.
-    Poll on a timer, not requestAnimationFrame: Chromium throttles rAF on background pages, which
-    made this wait time out when several pages were open in one run."""
+    commit + a DOMContentLoaded event is stable and still waits for the engine script to run.
+    Event-based waits avoid the rAF/timer polling flake seen with several pages in one run."""
     pg.goto(url, wait_until='commit')
-    pg.wait_for_function("document.readyState !== 'loading'", polling=100)
+    pg.wait_for_load_state('domcontentloaded')
+    pg.wait_for_selector('#tb, .screen.active', timeout=15000)
 
 
 def main():
@@ -544,7 +571,7 @@ def main():
             pg.set_default_navigation_timeout(60000)
             pg.on('pageerror', lambda e, pg=pg: fail(f'JS error on {pg.url}: {e}'))
             # The icon CDN is not needed for layout or contrast and can hang on a slow network.
-            pg.route('https://**', lambda route: route.abort())
+            pg.route('https://**', block_cdn)
             if theme:
                 pg.add_init_script(f"localStorage.setItem('mk-theme', {theme!r})")
             return pg
