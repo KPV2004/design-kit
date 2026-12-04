@@ -12,7 +12,14 @@ Checks, each on a real Chromium page:
 Color swatches on the design-system page are skipped: they show each color with its own ratio.
 Exit code 1 on any failure.
 """
+import json
+import shutil
+import socket
+import subprocess
 import sys
+import tempfile
+import time
+import urllib.request
 from pathlib import Path
 
 # playwright is imported in main(), so `unittest discover` can import this file on machines without it
@@ -27,6 +34,20 @@ failures = []
 # Same contrast check verify.py runs, so the tests and the tool can't drift apart.
 sys.path.insert(0, str(ROOT / 'skills/design-kit/scripts'))
 from verify import CONTRAST_JS  # noqa: E402
+
+
+def save_draft(pg, text):
+    """Fill the draft card and press Add comment (new comments are drafts per 3.2 UI)."""
+    pg.wait_for_selector('[data-draft]', timeout=8000)
+    pg.fill('[data-draft=text]', text)
+    pg.click('[data-draft=add]')
+    pg.wait_for_timeout(400)
+
+
+def mock_ready(pg):
+    """Wait for the mock's iframe to render its active screen and return the frame."""
+    pg.frame_locator('#frame').locator('.screen.active').first.wait_for(state='visible', timeout=20000)
+    return [f for f in pg.frames if f != pg.main_frame][0]
 
 
 def block_cdn(route):
@@ -113,6 +134,7 @@ def comment_checks(browser, kind, uri):
         pg.select_option('#screen-select', sid); pg.wait_for_timeout(600)
         pg.click('#c-mode')
         pg.locator('#sg-inner .frame-desktop .wf-h1').first.click(); pg.wait_for_timeout(300)
+        save_draft(pg, 'first comment')
         stored = pg.evaluate("JSON.parse(localStorage.getItem('wf-feedback:'+location.pathname)||'[]')")
         check(bool(stored and stored[0].get('component')), 'a clicked component is not stored')
         check('comment' in pg.inner_text('#s-count'), 'the comment count line is missing')
@@ -129,7 +151,7 @@ def comment_checks(browser, kind, uri):
               'editing the text is not saved')
         check(pg.eval_on_selector('#sg-inner .c-outline', "e => getComputedStyle(e).borderTopStyle + ' ' + getComputedStyle(e).borderTopColor") == 'dashed rgb(8, 113, 125)',
               'the open outline is not a 1.5px teal dashed line')
-        pg.check('[data-cid] [data-c=done]'); pg.wait_for_timeout(200)
+        pg.click('[data-cid] [data-c=toggle-done]'); pg.click('[data-cf=all]'); pg.wait_for_timeout(300)
         check(pg.evaluate("JSON.parse(localStorage.getItem('wf-feedback:'+location.pathname))[0].done") is True, 'Done is not saved')
         check('0 open' in pg.inner_text('#s-count'), 'the count line does not follow Done')
         check('done' in (pg.get_attribute('[data-cid]', 'class') or ''), 'the done card is not marked faded')
@@ -137,7 +159,7 @@ def comment_checks(browser, kind, uri):
         check(pg.eval_on_selector('#sg-inner .c-outline', 'e => getComputedStyle(e).borderTopColor') == 'rgb(100, 117, 120)',
               'the done outline does not use the faded neutral colour')
         check(pg.eval_on_selector('#sg-inner .c-outline', 'e => getComputedStyle(e).opacity') != '1', 'the done outline is not faded')
-        pg.uncheck('[data-cid] [data-c=done]')
+        pg.click('[data-cid] [data-c=toggle-done]'); pg.click('[data-cf=open]'); pg.wait_for_timeout(200)
         pg.evaluate("""(() => { const s=document.querySelector('#sg-inner .frame-desktop'); const el=s.querySelector('.wf-h1'); if (el) s.appendChild(el); })()""")
         pg.wait_for_timeout(200)
         anchored = pg.evaluate("""(() => { const o=document.querySelector('#sg-inner .c-outline'); const el=document.querySelector('#sg-inner .frame-desktop .wf-h1');
@@ -147,6 +169,7 @@ def comment_checks(browser, kind, uri):
 
         # A second comment on the same component: one outline, no number on the canvas
         pg.click('#sg-inner .c-outline'); pg.wait_for_timeout(300)
+        save_draft(pg, 'second comment')
         check(pg.evaluate("JSON.parse(localStorage.getItem('wf-feedback:'+location.pathname)).length") == 2,
               'a second comment on the same component was not added')
         outlines = pg.eval_on_selector_all('#sg-inner .c-outline', 'els => els.length')
@@ -169,7 +192,10 @@ def comment_checks(browser, kind, uri):
         # Edit/delete still work
         pg.fill('[data-cid] textarea', 'first card edited')
         pg.click('[data-cid] [data-c=del]'); pg.wait_for_timeout(200)
-        check(pg.evaluate("JSON.parse(localStorage.getItem('wf-feedback:'+location.pathname)).length") == 1, 'delete did not remove one comment')
+        pg.click('[data-cid] [data-c=del-yes]'); pg.wait_for_timeout(200)
+        after = pg.evaluate("JSON.parse(localStorage.getItem('wf-feedback:'+location.pathname))")
+        check([c for c in after if not c.get('deleted')].length == 1 and [c for c in after if c.get('deleted')].length == 1,
+              'delete did not tombstone exactly one comment')
 
         # Legacy x/y comment: a small dot, no number; the card names it
         pg.evaluate("""(sid) => { const k='wf-feedback:'+location.pathname; const a=JSON.parse(localStorage.getItem(k)||'[]');
@@ -204,6 +230,7 @@ def comment_checks(browser, kind, uri):
         pg.select_option('#screen-select', sid); pg.wait_for_timeout(400)
         pg.click('#c-mode')
         pg.locator('#sg-inner .frame-desktop .wf-h1').first.click(); pg.wait_for_timeout(300)
+        save_draft(pg, 'hidden comment')
         pg.evaluate("document.querySelector('#sg-inner .frame-desktop .wf-h1').style.display='none'")
         pg.click('[data-cf=all]'); pg.wait_for_timeout(300)
         check(pg.is_visible('#s-missing') and pg.inner_text('#s-missing').startswith('1 comment'),
@@ -216,12 +243,14 @@ def comment_checks(browser, kind, uri):
         pg.select_option('#screen-select', sid); pg.wait_for_timeout(400)
         pg.click('#c-mode')
         pg.locator('#sg-inner .frame-desktop .wf-h1').first.click(); pg.wait_for_timeout(300)
+        save_draft(pg, 'mobile comment')
         pg.set_viewport_size({'width': 375, 'height': 812}); pg.wait_for_timeout(500)
         anchored = pg.evaluate("""(() => { const o=document.querySelector('#sg-inner .c-outline'); const el=document.querySelector('#sg-inner .frame-desktop .wf-h1');
           if(!o||!el) return false; const a=o.getBoundingClientRect(), b=el.getBoundingClientRect();
           return a.left>=b.left-10 && a.right<=b.right+10 && a.bottom>=b.top-10 && a.top<=b.bottom+10; })()""")
         check(anchored, 'the outline is not on its component at 375')
         pg.locator('#sg-inner .frame-mobile .wf-h1').first.click(); pg.wait_for_timeout(400)
+        save_draft(pg, 'mobile frame comment')
         box = pg.evaluate("""(() => {
           const o=document.querySelector('#sg-inner .frame-mobile .c-outline');
           const el=document.querySelector('#sg-inner .frame-mobile .wf-h1');
@@ -238,9 +267,12 @@ def comment_checks(browser, kind, uri):
     else:
         goto_ready(pg, f'{uri}/mock.html')
         pg.wait_for_timeout(2200)
+        frame = mock_ready(pg)
         pg.click('#c-mode')
+        frame.wait_for_function("document.body.classList.contains('is-commenting')", timeout=8000)
         pg.frame_locator('#frame').locator('.screen.active .mk-btn').first.click()
         pg.wait_for_timeout(400)
+        save_draft(pg, 'first mock comment')
         stored = pg.evaluate("JSON.parse(localStorage.getItem('mk-feedback:'+location.pathname)||'[]')")
         check(bool(stored and stored[0].get('component')), 'mock comment has no component identity')
         check('comment' in pg.inner_text('#c-count-line'), 'mock comment count line is missing')
@@ -261,14 +293,14 @@ def comment_checks(browser, kind, uri):
             check(f0.eval_on_selector('.screen.active .mk-outline', 'e => getComputedStyle(e).borderTopColor') == 'rgb(52, 197, 213)',
                   'the dark mock outline does not use #34c5d5')
             pg.click('[data-mcf=all]'); pg.wait_for_timeout(200)
-            pg.evaluate("document.querySelector('#c-list [data-mc=done]').click()"); pg.wait_for_timeout(400)
+            pg.evaluate("document.querySelector('#c-list [data-mc=toggle-done]').click()"); pg.wait_for_timeout(400)
             # Leave comment mode and clear the selection so the done colour is not overridden by .sel
             pg.click('#c-count-line'); pg.keyboard.press('Escape'); pg.keyboard.press('Escape'); pg.wait_for_timeout(400)
             f0 = [f for f in pg.frames if f != pg.main_frame][0]
             check('done' in (f0.get_attribute('.screen.active .mk-outline', 'class') or ''), 'the dark done outline is not marked done')
             check(f0.eval_on_selector('.screen.active .mk-outline', 'e => getComputedStyle(e).borderTopColor') == 'rgb(158, 172, 174)',
                   'the dark done outline does not use #9eacae')
-            pg.evaluate("document.querySelector('#c-list [data-mc=done]').click()"); pg.wait_for_timeout(400)
+            pg.evaluate("document.querySelector('#c-list [data-mc=toggle-done]').click()"); pg.wait_for_timeout(400)
             pg.click('[data-mcf=open]'); pg.wait_for_timeout(200)
             pg.select_option('#theme-select', 'Default'); pg.wait_for_timeout(400)
             pg.click('#c-mode'); pg.wait_for_timeout(200)
@@ -276,6 +308,7 @@ def comment_checks(browser, kind, uri):
         # Second comment on the same component: one outline, no number
         frame = [f for f in pg.frames if f != pg.main_frame][0]
         frame.locator('.screen.active .mk-outline').click(); pg.wait_for_timeout(400)
+        save_draft(pg, 'second mock comment')
         check(pg.evaluate("JSON.parse(localStorage.getItem('mk-feedback:'+location.pathname)).length") == 2,
               'a second mock comment on the same component was not added')
         check(frame.eval_on_selector_all('.screen.active .mk-outline', 'els => els.length') == 1, 'the mock has more than one outline for one component')
@@ -309,7 +342,7 @@ def comment_checks(browser, kind, uri):
         check(not pg.is_visible('#c-mode'), 'the duplicate mock Comments button is still visible on mobile')
         pg.click('#c-sheet-toggle'); pg.wait_for_timeout(300)
         check(pg.is_visible('#notes'), 'the mock 375 comments sheet does not open')
-    pg.close()
+    pg.context.close()
 
 
 
@@ -338,6 +371,7 @@ def regression_checks(browser, kind, uri):
         # DK31-01: a display:none component is counted, not only marked on its pin
         pg.click('#c-mode')
         pg.locator('#sg-inner .frame-desktop .wf-h1, #sg-inner .frame-desktop .wf-btn').first.click(); pg.wait_for_timeout(300)
+        save_draft(pg, 'hidden regression comment')
         pg.evaluate("document.querySelector('#sg-inner .frame-desktop .wf-h1').style.display='none'")
         pg.click('[data-cf=all]'); pg.wait_for_timeout(300)
         check(pg.is_visible('#s-missing') and pg.inner_text('#s-missing').startswith('1 comment'),
@@ -367,6 +401,7 @@ def regression_checks(browser, kind, uri):
         check(pg.evaluate("!!document.activeElement.closest('#sg-inner')"),
               'Tab does not move focus to a component inside the screen')
         pg.keyboard.press('Enter'); pg.wait_for_timeout(300)
+        save_draft(pg, 'picked comment')
         stored = pg.evaluate("JSON.parse(localStorage.getItem('wf-feedback:'+location.pathname)||'[]')")
         check(len(stored) == 1 and bool(stored[0].get('component')), 'Enter on a picked component adds no comment')
         comp = stored[0].get('component') or {}
@@ -384,6 +419,7 @@ def regression_checks(browser, kind, uri):
         wf_input = pg.locator('#sg-inner .frame-desktop .wf-input').first
         input_text = wf_input.inner_text()
         wf_input.click(); pg.wait_for_timeout(400)
+        save_draft(pg, 'input comment')
         check(not pg.is_visible('#s-missing'), 'an input comment is already missing in the UI')
         comp = (pg.evaluate("JSON.parse(localStorage.getItem('wf-feedback:'+location.pathname)||'[]')")[0] or {}).get('component') or {}
         check(comp.get('label', '') != input_text,
@@ -404,6 +440,7 @@ def regression_checks(browser, kind, uri):
         pg.select_option('#screen-select', 'login'); pg.wait_for_timeout(500)
         pg.click('#c-mode')
         pg.locator('#sg-inner .frame-desktop button.wf-btn').first.click(); pg.wait_for_timeout(400)
+        save_draft(pg, 'button comment')
         stored = pg.evaluate("JSON.parse(localStorage.getItem('wf-feedback:'+location.pathname)||'[]')")
         check(bool(stored) and stored[0].get('component', {}).get('label') == 'Sign in',
               'a button label does not use its visible text')
@@ -418,6 +455,7 @@ def regression_checks(browser, kind, uri):
         pg.select_option('#screen-select', 'login'); pg.wait_for_timeout(500)
         pg.click('#c-mode')
         pg.locator('#sg-inner .frame-desktop .wf-input').first.click(); pg.wait_for_timeout(400)
+        save_draft(pg, 'username wireframe comment')
         stored = pg.evaluate("JSON.parse(localStorage.getItem('wf-feedback:'+location.pathname)||'[]')")
         check(bool(stored) and stored[0].get('component', {}).get('label') == 'Username',
               'the wireframe label keeps the engine annotation badge')
@@ -428,7 +466,7 @@ def regression_checks(browser, kind, uri):
         pg.goto(f'{uri}/wireframes.html', wait_until='commit'); pg.wait_for_function("document.readyState !== 'loading'")
         pg.wait_for_timeout(1600)
         check(pg.evaluate("document.documentElement.scrollWidth") <= 375, 'the overview scrolls sideways at 375')
-        pg.close()
+        pg.context.close()
     else:
         pg = browser.new_page(viewport={'width': 1440, 'height': 900})
         pg.set_default_navigation_timeout(60000)
@@ -445,8 +483,12 @@ def regression_checks(browser, kind, uri):
 
         # DK31-03: the gallery is built at runtime — it still resolves, and its card is not lost
         pg.select_option('#screen-select', 'design-system:mock'); pg.wait_for_timeout(700)
-        pg.click('#c-mode'); pg.wait_for_timeout(200)
+        frame = mock_ready(pg)
+        frame.wait_for_function("document.querySelector('.screen.active')?.id === 'design-system:mock'", timeout=8000)
+        pg.click('#c-mode')
+        frame.wait_for_function("document.body.classList.contains('is-commenting')", timeout=8000)
         pg.frame_locator('#frame').locator('#component-gallery #g-nt').click(); pg.wait_for_timeout(700)
+        save_draft(pg, 'gallery note')
         stored = pg.evaluate("JSON.parse(localStorage.getItem('mk-feedback:'+location.pathname)||'[]')")
         check(bool(stored and stored[0].get('component', {}).get('id') == 'g-nt'), 'the gallery comment has no component identity')
         check(not pg.is_visible('#c-missing'), 'the runtime gallery component is reported missing')
@@ -471,6 +513,7 @@ def regression_checks(browser, kind, uri):
         frame.locator('#g-sup').fill('Typed supplier value')
         pg.click('#c-mode'); pg.wait_for_timeout(200)
         frame.locator('#g-sup').click(); pg.wait_for_timeout(500)
+        save_draft(pg, 'supplier note')
         stored = pg.evaluate("JSON.parse(localStorage.getItem('mk-feedback:'+location.pathname)||'[]')")
         check(bool(stored and stored[0].get('component', {}).get('label') == 'Supplier'),
               'the mock field label is not taken from the field name')
@@ -492,6 +535,7 @@ def regression_checks(browser, kind, uri):
         pg.click('#c-mode'); pg.wait_for_timeout(200)
         frame = [f for f in pg.frames if f != pg.main_frame][0]
         frame.locator('#component-gallery .mk-switch').click(); pg.wait_for_timeout(500)
+        save_draft(pg, 'switch note')
         stored = pg.evaluate("JSON.parse(localStorage.getItem('mk-feedback:'+location.pathname)||'[]')")
         c0 = (stored[0].get('component') if stored else {}) or {}
         check(not c0.get('id') and not (c0.get('data') or {}), 'the no-id component unexpectedly has an id/data identity')
@@ -512,6 +556,7 @@ def regression_checks(browser, kind, uri):
             pg.click('#c-mode'); pg.wait_for_timeout(200)
             frame = [f for f in pg.frames if f != pg.main_frame][0]
             frame.locator('#lg-user').click(); pg.wait_for_timeout(500)
+            save_draft(pg, 'username note')
             stored = pg.evaluate("JSON.parse(localStorage.getItem('mk-feedback:'+location.pathname)||'[]')")
             check(bool(stored) and stored[0].get('component', {}).get('label') == 'Username',
                   'the mock label keeps the engine annotation badge')
@@ -523,6 +568,7 @@ def regression_checks(browser, kind, uri):
         pg.click('#c-mode'); pg.wait_for_timeout(200)
         frame = [f for f in pg.frames if f != pg.main_frame][0]
         frame.locator('.screen.active .mk-btn').first.click(); pg.wait_for_timeout(500)
+        save_draft(pg, 'hidden mock comment')
         frame.evaluate("document.querySelector('.screen.active .mk-btn').style.display='none'")
         pg.wait_for_timeout(700)
         check(pg.is_visible('#c-missing') and pg.inner_text('#c-missing').startswith('1 comment'),
@@ -537,6 +583,7 @@ def regression_checks(browser, kind, uri):
         check(frame.evaluate("!!document.activeElement.closest('.screen.active') && document.activeElement !== document.body"),
               'Tab does not move focus to a mock component')
         pg.keyboard.press('Enter'); pg.wait_for_timeout(500)
+        save_draft(pg, 'picked mock comment')
         stored = pg.evaluate("JSON.parse(localStorage.getItem('mk-feedback:'+location.pathname)||'[]')")
         check(len(stored) == 1 and bool(stored[0].get('component')), 'Enter on a picked mock component adds no comment')
         comp = stored[0].get('component') or {}
@@ -549,17 +596,201 @@ def regression_checks(browser, kind, uri):
         # DK31-05: 375 must not scroll the page sideways
         pg.set_viewport_size({'width': 375, 'height': 812}); pg.wait_for_timeout(500)
         check(pg.evaluate("document.documentElement.scrollWidth") <= 375, 'the mock shell scrolls sideways at 375')
-        pg.close()
+        pg.context.close()
 
 
 
 def goto_ready(pg, url):
-    """file:// pages finish before Playwright attaches its load listener when resources are blocked;
-    commit + a DOMContentLoaded event is stable and still waits for the engine script to run.
-    Event-based waits avoid the rAF/timer polling flake seen with several pages in one run."""
-    pg.goto(url, wait_until='commit')
-    pg.wait_for_load_state('domcontentloaded')
-    pg.wait_for_selector('#tb, .screen.active', timeout=15000)
+    """Wait for DOMContentLoaded as part of the navigation itself. On a fast file:// page the
+    navigation wait can still time out although the engine rendered, so fall back to the engine's
+    own DOM instead of failing (and never continue on a page that did not initialise)."""
+    from playwright.sync_api import TimeoutError as PWTimeout
+    try:
+        pg.goto(url, wait_until='domcontentloaded', timeout=20000)
+    except PWTimeout:
+        pg.wait_for_selector('#tb, .screen.active', timeout=15000)
+
+
+
+
+def shared_checks(browser, root):
+    """F1: shared feedback through _tools/serve.py (its own temp copy, two browser contexts),
+    automatic 3.1 migration, the Import button, file:// local mode and 375."""
+    serve = root / '_tools' / 'serve.py'
+    if not serve.exists():
+        print('skip shared feedback test: _tools/serve.py is missing')
+        return
+
+    def check(cond, what):
+        if not cond:
+            fail(f'shared: {what}')
+
+    tmp = Path(tempfile.mkdtemp(prefix='dk32-shared-'))
+    project = tmp / 'project'
+    shutil.copytree(root, project)
+    (project / 'feedback').mkdir(exist_ok=True)
+    for f in (project / 'feedback').glob('*.json'):
+        f.unlink()
+    sock = socket.socket(); sock.bind(('127.0.0.1', 0)); port = sock.getsockname()[1]; sock.close()
+    base = f'http://127.0.0.1:{port}'
+    proc = subprocess.Popen([sys.executable, str(project / '_tools' / 'serve.py'), '--port', str(port), '--root', str(project)],
+                            cwd=str(project), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    contexts = []
+
+    def get_doc():
+        with urllib.request.urlopen(base + '/_feedback/wireframes.json', timeout=3) as r:
+            return json.load(r)
+
+    def wait_doc(pred, timeout=10):
+        end = time.time() + timeout
+        while time.time() < end:
+            try:
+                d = get_doc()
+                if pred(d):
+                    return d
+            except Exception:
+                pass
+            time.sleep(0.25)
+        return None
+
+    def ctx(reviewer=None, legacy=None, width=1440, height=900):
+        c = browser.new_context(viewport={'width': width, 'height': height})
+        contexts.append(c)
+        if reviewer:
+            c.add_init_script("localStorage.setItem('design-kit.reviewer', %s)" % json.dumps(reviewer))
+        if legacy:
+            c.add_init_script("localStorage.setItem('wf-feedback:'+location.pathname, %s)" % json.dumps(json.dumps(legacy)))
+        return c
+
+    def page(c):
+        pg = c.new_page(); pg.route('https://**', block_cdn); return pg
+
+    try:
+        ready = False
+        for _ in range(100):
+            try:
+                with urllib.request.urlopen(base + '/_feedback/ping', timeout=1) as r:
+                    if json.load(r).get('ok'):
+                        ready = True; break
+            except Exception:
+                time.sleep(0.1)
+        check(ready, 'serve.py did not answer /_feedback/ping')
+        if not ready:
+            return
+
+        # Context A creates a comment; context B sees it without a reload (focus sync).
+        ca = ctx('Ann'); pa = page(ca)
+        pa.goto(base + '/wireframes.html', wait_until='domcontentloaded'); pa.wait_for_timeout(1200)
+        check(pa.inner_text('[data-feedback-mode]') == 'Shared · feedback/wireframes.json', 'shared mode badge is wrong')
+        pa.select_option('#screen-select', 'po-list'); pa.wait_for_timeout(400)
+        pa.click('#c-mode'); pa.locator('#sg-inner .frame-desktop .wf-h1').first.click(); pa.wait_for_timeout(300)
+        check(pa.query_selector('[data-draft]') is not None, 'clicking a component did not open a draft')
+        check(pa.evaluate("JSON.parse(localStorage.getItem('wf-feedback:'+location.pathname)||'[]').length") == 0,
+              'the draft was saved before Add comment')
+        save_draft(pa, 'shared comment from Ann'); pa.wait_for_timeout(1200)
+        d = wait_doc(lambda d: any('shared comment from Ann' in (c.get('text') or '') for c in d.get('comments', [])))
+        check(d is not None, 'context A did not PUT its comment')
+        if d:
+            c0 = [c for c in d['comments'] if 'shared comment from Ann' in (c.get('text') or '')][0]
+            check(c0.get('author') == 'Ann', 'the shared comment lost its author')
+            check(c0.get('status') == 'open', 'a new comment is not open')
+            check(pa.get_attribute('[data-cid] time', 'datetime') == c0.get('createdAt'), 'the card time is not createdAt')
+            check('Ann' in pa.inner_text('#s-comments') and pa.input_value('[data-cid] [data-c=text]') == 'shared comment from Ann',
+                  'the author card is missing')
+
+        cb = ctx('Ben'); pb = page(cb)
+        pb.goto(base + '/wireframes.html', wait_until='domcontentloaded'); pb.wait_for_timeout(1200)
+        pb.select_option('#screen-select', 'po-list'); pb.wait_for_timeout(300)
+        pb.evaluate("window.dispatchEvent(new Event('focus'))"); pb.wait_for_timeout(1200)
+        check(pb.query_selector('[data-cid]') is not None and pb.input_value('[data-cid] [data-c=text]') == 'shared comment from Ann',
+              'context B did not see A without a reload')
+
+        # Replies are hidden until Reply; deleting asks inline; merge is by reply id.
+        check(pa.query_selector('[data-c=reply-post]') is None, 'the reply composer is open before Reply')
+        pa.click('[data-cid] [data-c=del]'); pa.wait_for_timeout(150)
+        check(pa.query_selector('[data-c=del-yes]') is not None and 'Delete this comment?' in pa.inner_text('[data-cid]'), 'delete has no inline confirm')
+        pa.click('[data-cid] [data-c=del-no]'); pa.wait_for_timeout(100)
+        pa.click('[data-cid] [data-c=reply]'); pa.wait_for_timeout(150)
+        pa.fill('[data-cid] [data-c=reply]', 'reply from Ann'); pa.click('[data-cid] [data-c=reply-post]'); pa.wait_for_timeout(1200)
+        d = wait_doc(lambda d: any(any(r.get('text') == 'reply from Ann' for r in c.get('replies', [])) for c in d.get('comments', [])))
+        check(d is not None, 'the reply was not saved')
+        check(any(c.get('status') == 'answered' for c in d.get('comments', [])), 'a reply did not move the comment to answered')
+        pb.evaluate("window.dispatchEvent(new Event('focus'))"); pb.wait_for_timeout(1200)
+        check('reply from Ann' in pb.inner_text('#s-comments'), 'context B did not receive the reply')
+        pb.click('[data-cid] [data-c=reply]'); pb.wait_for_timeout(150)
+        pb.fill('[data-cid] [data-c=reply]', 'reply from Ben'); pb.click('[data-cid] [data-c=reply-post]'); pb.wait_for_timeout(1200)
+        d = wait_doc(lambda d: any(len([r for r in c.get('replies', []) if r.get('text') in ('reply from Ann', 'reply from Ben')]) == 2 for c in d.get('comments', [])))
+        check(d is not None, 'the two replies did not merge')
+        pa.evaluate("window.dispatchEvent(new Event('focus'))"); pa.wait_for_timeout(1200)
+        check('reply from Ben' in pa.inner_text('#s-comments'), 'context A did not receive B\'s reply')
+
+        # 3.1 localStorage is migrated into the shared file (done stays done, coordinates become anchor).
+        legacy = [{'id': 'legacy32', 'key': 'screen:po-list', 'at': '2026-12-01T10:00:00.000Z', 'done': True,
+                   'type': 'Fix', 'text': 'legacy comment', 'frame': 'desktop', 'frameIndex': 0, 'x': 40, 'y': 30, 'near': 'Legacy'}]
+        cc = ctx(None, legacy); pc = page(cc)
+        pc.goto(base + '/wireframes.html', wait_until='domcontentloaded'); pc.wait_for_timeout(1600)
+        d = wait_doc(lambda d: any(c.get('id') == 'legacy32' for c in d.get('comments', [])))
+        check(d is not None, 'the 3.1 browser comment was not imported')
+        if d:
+            c0 = [c for c in d['comments'] if c.get('id') == 'legacy32'][0]
+            check(c0.get('status') == 'done' and c0.get('author') == 'Reviewer', 'the migrated comment lost status/author')
+            check((c0.get('anchor') or {}).get('frame') == 'desktop' and (c0.get('anchor') or {}).get('x') == 40,
+                  'the migrated comment lost its anchor')
+        pc.select_option('#screen-select', 'po-list'); pc.wait_for_timeout(300)
+        pc.click('[data-cf=done]'); pc.wait_for_timeout(200)
+        check('legacy comment' in pc.input_value('[data-cid] [data-c=text]'), 'the migrated comment is not visible under Done')
+
+        # Import browser comments: a local comment added after load moves into the shared file.
+        pa.evaluate("""(() => { const k='wf-feedback:'+location.pathname; const a=JSON.parse(localStorage.getItem(k)||'[]');
+          a.push({id:'legacy-import-1',key:'screen:po-list',at:'2026-12-01T10:00:00.000Z',done:false,type:'Fix',text:'imported comment',
+            frame:'desktop',frameIndex:0,x:40,y:30,near:'Legacy'});
+          localStorage.setItem(k, JSON.stringify(a)); })()""")
+        pa.evaluate("DesignKitFeedback.refreshImport()"); pa.wait_for_timeout(200)
+        pa.click('#s-import'); pa.wait_for_timeout(200)
+        check(pa.is_visible('#s-import-confirm') and 'Import' in pa.inner_text('#s-import-confirm'), 'Import has no inline confirm')
+        pa.click('[data-import-go]'); pa.wait_for_timeout(1200)
+        d = wait_doc(lambda d: any(c.get('id') == 'legacy-import-1' for c in d.get('comments', [])))
+        check(d is not None, 'Import browser comments did not write the comment')
+
+        # 375 in shared mode: one Comments button, the sheet opens, no page overflow.
+        pa.set_viewport_size({'width': 375, 'height': 812}); pa.wait_for_timeout(500)
+        check(pa.evaluate('document.documentElement.scrollWidth') <= 375, 'the shared page scrolls sideways at 375')
+        check(pa.is_visible('#s-sheet-toggle') and not pa.is_visible('#c-mode'), 'the mobile Comments button is not single')
+        pa.click('#s-sheet-toggle'); pa.wait_for_timeout(300)
+        check(pa.is_visible('#s-comments-panel'), 'the shared comments sheet does not open at 375')
+
+        # PUT failure: the badge turns red, keeps the browser copy and offers Retry.
+        proc.terminate()
+        try: proc.wait(timeout=5)
+        except Exception: proc.kill()
+        pa.evaluate("DesignKitFeedback.save()"); pa.wait_for_timeout(1500)
+        check('Save failed' in pa.inner_text('[data-feedback-mode]'), 'a failed PUT does not show the Save failed badge')
+        check(pa.is_visible('[data-feedback-retry]'), 'a failed PUT does not offer Retry')
+
+        # file:// stays local: no server, no error, the 3.1 comment migrates in the browser.
+        local = [{'id': 'legacy-local1', 'key': 'screen:po-list', 'at': '2026-12-01T10:00:00.000Z', 'done': False,
+                  'type': 'Fix', 'text': 'legacy local comment', 'frame': 'desktop', 'frameIndex': 0, 'x': 40, 'y': 30, 'near': 'Legacy'}]
+        cf = ctx(None, local); pf = page(cf)
+        pf.goto(root.resolve().as_uri() + '/wireframes.html', wait_until='domcontentloaded'); pf.wait_for_timeout(1200)
+        check(pf.inner_text('[data-feedback-mode]') == 'This browser only', 'file:// did not fall back to local mode')
+        pf.select_option('#screen-select', 'po-list'); pf.wait_for_timeout(300)
+        check('legacy local comment' in pf.input_value('[data-cid] [data-c=text]'), 'the local 3.1 comment disappeared on file://')
+        # No reviewer yet: the draft asks inline (no prompt) and Add stores Reviewer when empty.
+        pf.click('[data-cf=open]'); pf.wait_for_timeout(100)
+        pf.click('#c-mode'); pf.locator('#sg-inner .frame-desktop .wf-h1').first.click(); pf.wait_for_timeout(300)
+        check(pf.is_visible('[data-draft=name]'), 'the first draft does not ask for a reviewer name inline')
+        pf.fill('[data-draft=text]', 'local draft comment'); pf.click('[data-draft=add]'); pf.wait_for_timeout(300)
+        stored_local = pf.evaluate("JSON.parse(localStorage.getItem('wf-feedback:'+location.pathname)||'[]')")
+        new_local = [c for c in stored_local if c.get('text') == 'local draft comment']
+        check(bool(new_local) and new_local[0].get('author') == 'Reviewer', 'an unnamed reviewer did not fall back to Reviewer')
+    finally:
+        for c in contexts:
+            try: c.close()
+            except Exception: pass
+        proc.terminate()
+        try: proc.wait(timeout=5)
+        except Exception: proc.kill()
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def main():
@@ -570,19 +801,20 @@ def main():
               '(or run ./tools/check.sh --fast to skip the browser tests)')
         return 1
     with sync_playwright() as p:
-        browser = p.chromium.launch()
-
-        def page(width=1440, height=900, theme=None):
-            pg = browser.new_page(viewport={'width': width, 'height': height})
-            pg.set_default_navigation_timeout(60000)
-            pg.on('pageerror', lambda e, pg=pg: fail(f'JS error on {pg.url}: {e}'))
-            # The icon CDN is not needed for layout or contrast and can hang on a slow network.
-            pg.route('https://**', block_cdn)
-            if theme:
-                pg.add_init_script(f"localStorage.setItem('mk-theme', {theme!r})")
-            return pg
-
         for name, root in PROJECTS.items():
+            # A fresh browser per project: one long-lived Chromium accumulated renderers across the
+            # contrast loop and could stop painting the next project's first page.
+            browser = p.chromium.launch()
+
+            def page(width=1440, height=900, theme=None, browser=browser):
+                pg = browser.new_page(viewport={'width': width, 'height': height})
+                pg.set_default_navigation_timeout(60000)
+                pg.on('pageerror', lambda e, pg=pg: fail(f'JS error on {pg.url}: {e}'))
+                pg.route('https://**', block_cdn)
+                if theme:
+                    pg.add_init_script(f"localStorage.setItem('mk-theme', {theme!r})")
+                return pg
+
             uri = root.resolve().as_uri()
 
             comment_checks(browser, name, uri)
@@ -595,12 +827,13 @@ def main():
             n = pg.evaluate("document.querySelectorAll('#components .cp-item').length")
             if n < 30:
                 fail(f'{name}: wireframe Components page shows {n} blocks (expected ≥ 30)')
-            pg.close()
+            pg.context.close()
 
             # Mock shell: state switcher shows exactly one variant per state
             pg = page()
             goto_ready(pg, f'{uri}/mock.html')
             pg.wait_for_timeout(2500)
+            mock_window = mock_ready(pg)
             frame = pg.frame_locator('#frame')
             screens = pg.evaluate("[...document.querySelectorAll('#screens > .screen')].map(s => s.id)")
             themes = pg.evaluate("[...document.querySelectorAll('#theme-select option')].map(o => o.value)")
@@ -609,6 +842,7 @@ def main():
                 if not has_states:
                     continue
                 pg.select_option('#screen-select', sid)
+                mock_window.wait_for_function(f"document.querySelector('.screen.active')?.id === {sid!r}", timeout=8000)
                 pg.wait_for_timeout(300)
                 for opt in pg.evaluate("[...document.querySelectorAll('#state-select option')].map(o => o.value)"):
                     pg.select_option('#state-select', opt)
@@ -620,14 +854,14 @@ def main():
                     if shown != expect:
                         fail(f'{name} {sid}: State "{opt}" shows {shown}, expected {expect}')
                 pg.select_option('#state-select', 'default')
-            pg.close()
+            pg.context.close()
 
             # Keyboard: WAI-ARIA patterns wired by the engine (component gallery on the design-system page)
             pg = page()
             goto_ready(pg, f'{uri}/mock.html?frame=1#design-system:mock')
             pg.wait_for_timeout(2000)
             keyboard_checks(pg, name)
-            pg.close()
+            pg.context.close()
 
             # Contrast: every mock screen, every theme, desktop + mobile
             for theme in themes:
@@ -640,8 +874,11 @@ def main():
                         pg.wait_for_timeout(150)
                         for item in pg.evaluate(CONTRAST_JS, f'[id="{sid}"]'):
                             fail(f'{name} {sid} [{theme}, {label}]: contrast {item}')
-                    pg.close()
+                    pg.context.close()
             print(f'ok  {name}: {len(screens)} mock screens × {len(themes)} themes × 2 widths')
+            browser.close()
+        browser = p.chromium.launch()
+        shared_checks(browser, PROJECTS['example'])
         browser.close()
 
     print(f'\n{len(failures)} failure(s)')
