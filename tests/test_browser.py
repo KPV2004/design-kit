@@ -449,6 +449,19 @@ def regression_checks(browser, kind, uri):
         check('Sign in' in md and "(Can't find this component)" not in md, 'the exported button is missing its text')
         pg.keyboard.press('Escape')
 
+        # A draft with text must not silently retarget to the same identity in another frame.
+        pg.evaluate("localStorage.removeItem('wf-feedback:'+location.pathname)")
+        pg.reload(wait_until='commit'); pg.wait_for_function("document.readyState !== 'loading'"); pg.wait_for_timeout(1500)
+        pg.select_option('#screen-select', 'po-list'); pg.wait_for_timeout(400)
+        pg.click('#c-mode')
+        pg.locator('#sg-inner .frame-desktop .wf-h1').first.click(); pg.wait_for_timeout(300)
+        pg.fill('[data-draft=text]', 'desktop draft')
+        pg.locator('#sg-inner .frame-mobile .wf-h1').first.click(); pg.wait_for_timeout(300)
+        check(pg.query_selector_all('[data-draft]').count if False else pg.eval_on_selector_all('[data-draft]', 'els => els.length') == 1,
+              'a second draft was created across frames')
+        check('Add or cancel this comment first.' in pg.inner_text('[data-draft]'), 'the cross-frame retarget guard is missing')
+        pg.click('[data-draft=cancel]'); pg.wait_for_timeout(100)
+
         # A label with an engine annotation badge must read exactly "Username", not "Username 1".
         pg.evaluate("localStorage.removeItem('wf-feedback:'+location.pathname)")
         pg.reload(wait_until='commit'); pg.wait_for_function("document.readyState !== 'loading'"); pg.wait_for_timeout(1500)
@@ -732,8 +745,12 @@ def shared_checks(browser, root):
         pa.bring_to_front()
         pa.click('[data-cid] [data-c=reply]'); pa.wait_for_timeout(150)
         pa.fill('[data-cid] [data-c=reply]', 'draft reply survives')
+        pa.evaluate("""(() => { const t=document.querySelector('[data-cid] textarea[data-c=reply]'); t.focus(); t.setSelectionRange(2, 5); })()""")
         pa.evaluate("window.dispatchEvent(new Event('focus'))"); pa.wait_for_timeout(1200)
         check(pa.input_value('[data-cid] textarea[data-c=reply]') == 'draft reply survives', 'a poll wiped the reply draft')
+        focus = pa.evaluate("""(() => { const t=document.activeElement; return t && t.matches && t.matches('textarea[data-c=reply]')
+          ? { s: t.selectionStart, e: t.selectionEnd } : null; })()""")
+        check(bool(focus) and focus.get('s') == 2 and focus.get('e') == 5, f'a poll moved focus/caret: {focus}')
         pa.click('[data-cid] [data-c=reply-post]'); pa.wait_for_timeout(1200)
         check(pa.query_selector('[data-cid] [data-c=reply-post]') is None, 'the reply composer stayed open after Post')
         check(wait_doc(lambda d: any(any(r.get('text') == 'draft reply survives' for r in c.get('replies', [])) for c in d.get('comments', []))) is not None,

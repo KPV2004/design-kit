@@ -276,7 +276,7 @@
     /* ---------- 4. Feedback storage (3.2 shared/local via feedback.js) ---------- */
     const STORE = 'wf-feedback:' + location.pathname;
     const FB = window.DesignKitFeedback;
-    let comments = FB ? FB.init({ page: 'wireframes', storeKey: STORE, onChange: () => { if (typeof refreshComments === 'function') refreshComments(); } }) : [];
+    let comments = FB ? FB.init({ page: 'wireframes', storeKey: STORE, onChange: () => { if (typeof refreshComments === 'function') refreshComments(false); } }) : [];
     if (!FB) {
       try { comments = JSON.parse(localStorage.getItem(STORE) || '[]'); } catch { $('c-warn').classList.remove('hidden'); }
     }
@@ -509,7 +509,8 @@
       const sameScreen = draft && draft.key === key;
       const sameComponent = sameScreen && draft.component?.selector === extra.component?.selector &&
         (draft.component?.id || null) === (extra.component?.id || null);
-      if (sameComponent) {
+      const sameFrame = draft && draft.frameIndex === extra.frameIndex;
+      if (sameComponent && sameFrame) {
         setTimeout(() => (document.querySelector('[data-draft=name]') || document.querySelector('[data-draft] textarea'))?.focus(), 0);
         return;
       }
@@ -634,7 +635,11 @@
       if (e.target.closest('[data-identity-save]') && FB) { FB.setReviewer($('s-name-edit')?.value || ''); identityEdit = false; refreshComments(); return; }
       if (e.target.closest('[data-identity-cancel]')) { identityEdit = false; refreshComments(); }
     });
-    function refreshComments() {
+    function refreshComments(force = true) {
+      const active = document.activeElement;
+      // A poll must not rebuild the panel under someone typing: the draft map keeps the text,
+      // but focus/caret would be lost. Local actions pass force=true.
+      if (!force && active && active.closest('.rv-panel') && active.matches('textarea, input, select, [contenteditable="true"]')) return;
       const key = keyOf(); if (!key) return;
       const all = listFor(key).filter(c => !c.deleted), list = shownFor(all), wrap = current ? $('s-comments') : $('dg-comments');
       if (current) all.forEach(c => { c.missing = componentMissing(c, framesInStage()[c.frameIndex]); });
@@ -1093,6 +1098,9 @@
     $('anno-toggle').onchange = e => document.body.classList.toggle('hide-anno', !e.target.checked);
     document.addEventListener('keydown', e => {
       if (e.target.closest('input,textarea,select,dialog')) return;
+      if (e.key === 'Escape' && $('s-import-confirm') && !$('s-import-confirm').classList.contains('hidden')) {
+        $('s-import-confirm').classList.add('hidden'); $('s-import')?.focus(); e.preventDefault(); return;
+      }
       if (e.key === 'Escape' && confirmDelete.size) {
         const id = [...confirmDelete][0]; confirmDelete.clear(); refreshComments();
         cardFor(id)?.querySelector('[data-c=del]')?.focus();

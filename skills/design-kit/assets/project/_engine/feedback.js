@@ -197,9 +197,18 @@
   }
 
   function replace(list) {
-    // Keep the same array object: engines render the reference they got at init.
+    // Keep both the array and the existing comment objects: a card's event handler holds its
+    // comment, and a poll/merge must update that object instead of replacing it. Otherwise a
+    // reply added while the panel was not re-rendered (typing) would land on a detached copy.
+    const previous = new Map(state.comments.map(c => [c.id, c]));
+    const next = list.map(c => {
+      const old = previous.get(c.id);
+      if (!old) return c;
+      Object.assign(old, c);
+      return old;
+    });
     state.comments.length = 0;
-    for (const c of list) state.comments.push(c);
+    for (const c of next) state.comments.push(c);
   }
 
   function changed() {
@@ -283,6 +292,7 @@
           renderBadge('shared');
           updateImportButtons();
           changed();
+          if (state.pending) { state.pending = false; save(); }
           return true;
         }
         if (r.status === 409) {
@@ -296,6 +306,7 @@
     } catch { /* network down: fall through to the toast */ }
     finally { state.inflight = false; }
     state.dirty = true;
+    if (state.pending) { state.pending = false; save(); }
     renderBadge('failed');
     updateImportButtons();
     toast('Could not save; your changes are in this browser');
@@ -380,10 +391,9 @@
     const only = local.filter(c => !isDeleted(c) && !state.remoteIds.has(c.id));
     if (!only.length) return { ok: true, count: 0 };
     replace(mergeLists(state.comments, local));
-    state.allowWrite = true;
-    writeLocal();
     changed();
     const ok = await push(state.comments.slice());
+    if (ok) { state.allowWrite = true; writeLocal(); }
     updateImportButtons();
     return { ok, count: ok ? only.length : 0 };
   }

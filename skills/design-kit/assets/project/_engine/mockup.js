@@ -836,7 +836,7 @@
     /* ---------- Comments: same system as the wireframe, stored per mock path ---------- */
     const CKEY = 'mk-feedback:' + location.pathname;
     const FB = window.DesignKitFeedback;
-    let comments = FB ? FB.init({ page: 'mock', storeKey: CKEY, onChange: () => { if (typeof renderComments === 'function') { renderComments(); postPins(); } } }) : [];
+    let comments = FB ? FB.init({ page: 'mock', storeKey: CKEY, onChange: () => { if (typeof renderComments === 'function') { renderComments(false); postPins(); } } }) : [];
     if (!FB) { try { comments = JSON.parse(localStorage.getItem(CKEY) || '[]'); } catch { comments = []; } }
     const statusOf = c => FB ? FB.statusOf(c) : (c.status || (c.done ? 'done' : 'open'));
     let commentMode = false, mcFilter = 'open';
@@ -855,7 +855,8 @@
       const sameScreen = draft && draft.screen === d.screen;
       const sameComponent = sameScreen && draft.component?.selector === d.component?.selector &&
         (draft.component?.id || null) === (d.component?.id || null);
-      if (sameComponent) {
+      const sameFrame = draft && draft.screen === d.screen;
+      if (sameComponent && sameFrame) {
         setTimeout(() => (document.querySelector('[data-draft=name]') || document.querySelector('[data-draft] textarea'))?.focus(), 0);
         return;
       }
@@ -958,7 +959,9 @@
         el.innerHTML = `Reviewing as <b>${escHtml(FB.reviewer())}</b> · <button type="button" data-identity-change>Change</button>`;
       } else el.classList.add('hidden');
     }
-    function renderComments() {
+    function renderComments(force = true) {
+      const active = document.activeElement;
+      if (!force && active && active.closest('#notes, #c-panel') && active.matches('textarea, input, select, [contenteditable="true"]')) return;
       const all = current ? forScreen(current).filter(c => !c.deleted) : [];
       const list = all.filter(c => mcFilter === 'all' ? true : mcFilter === 'done' ? statusOf(c) === 'done' : statusOf(c) !== 'done');
       const open = all.filter(c => statusOf(c) !== 'done').length;
@@ -1213,6 +1216,9 @@
     $('tb-toggle').onclick = () => { const c = tb.classList.toggle('collapsed'); $('tb-toggle').textContent = c ? '▸' : '▾'; $('tb-toggle').setAttribute('aria-expanded', String(!c)); };
     document.addEventListener('keydown', e => {
       if (e.target.closest('select,input,textarea')) return;
+      if (e.key === 'Escape' && $('c-import-confirm') && !$('c-import-confirm').classList.contains('hidden')) {
+        $('c-import-confirm').classList.add('hidden'); $('c-import')?.focus(); e.preventDefault(); return;
+      }
       if (e.key === 'Escape' && confirmDelete.size) {
         const id = [...confirmDelete][0]; confirmDelete.clear(); renderComments();
         cardFor(id)?.querySelector('[data-mc=del]')?.focus();
