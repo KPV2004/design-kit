@@ -121,8 +121,9 @@
     .row { grid-template-columns: 1fr 1fr; }
     .row .arrows { display: none; }
     .row > label:first-child, .row > label:nth-child(3) { min-width: 0; }
+    #more-options { grid-column: 1 / -1; width: 100%; min-width: 0; }
     .more { display: block; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-surface); }
-    .more > summary { display: flex; align-items: center; min-height: 44px; padding: 0 10px; font-size: 13px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #more-summary { display: flex; align-items: center; height: 48px; min-height: 48px; width: 100%; box-sizing: border-box; padding: 0 10px; font-size: 13px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .more-body { padding: 10px; grid-template-columns: minmax(0, 1fr); }
     .row > label, .more-body > * { min-width: 0; }
     select { width: 100%; min-width: 0; }
