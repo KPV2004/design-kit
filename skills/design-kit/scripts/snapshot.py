@@ -118,7 +118,26 @@ function boxesIn(root, frame, scale, originX, originY) {
 }
 '''
 
-BOXES_ELEMENT_JS = '(sel) => {' + IDENTITY_JS + r'''
+SCREENS_WF_JS = "[...document.querySelectorAll('template[id]')].filter((t) => t.dataset.title).map((t) => t.id)"
+SCREENS_MOCK_JS = "[...document.querySelectorAll('.screen[id]')].map((s) => [s.id, s.dataset.device || 'responsive'])"
+
+# After a screen is shown, wait two frames so the new text is laid out, then let the webfonts finish
+# (IBM Plex Sans Thai / Inter are loaded from a CDN). Without this a badge can be measured in the
+# fallback font on one run and in the webfont on the next (5 px difference).
+FONTS_JS = """() => new Promise((resolve) => {
+  requestAnimationFrame(() => requestAnimationFrame(async () => {
+    if (!document.fonts) return resolve({ status: 'loaded', unloaded: 0 });
+    try {
+      const pending = [...document.fonts].filter((f) => f.status !== 'loaded');
+      await Promise.all(pending.map((f) => f.load().catch(() => {})));
+      await document.fonts.ready;
+    } catch (e) {}
+    resolve({ status: document.fonts.status,
+              unloaded: [...document.fonts].filter((f) => f.status !== 'loaded').length });
+  }));
+})"""
+
+WIREFRAME_PROBE = '(sel) => {' + IDENTITY_JS + r'''
   const frame = document.querySelector(sel);
   if (!frame) return null;
   const fr = frame.getBoundingClientRect();
@@ -127,7 +146,7 @@ BOXES_ELEMENT_JS = '(sel) => {' + IDENTITY_JS + r'''
            boxes: boxesIn(frame, frame, scale, fr.left, fr.top) };
 }'''
 
-BOXES_VIEWPORT_JS = '(rootSel) => {' + IDENTITY_JS + r'''
+VIEWPORT_PROBE = '(rootSel) => {' + IDENTITY_JS + r'''
   const root = document.querySelector(rootSel);
   if (!root) return null;
   const doc = document.scrollingElement || document.documentElement;
@@ -135,9 +154,6 @@ BOXES_VIEWPORT_JS = '(rootSel) => {' + IDENTITY_JS + r'''
   return { frame: { w: window.innerWidth, h: window.innerHeight },
            boxes: boxesIn(root, root, 1, 0, 0) };
 }'''
-
-SCREENS_WF_JS = "[...document.querySelectorAll('template[id]')].filter((t) => t.dataset.title).map((t) => t.id)"
-SCREENS_MOCK_JS = "[...document.querySelectorAll('.screen[id]')].map((s) => [s.id, s.dataset.device || 'responsive'])"
 
 
 class QuietHandler(SimpleHTTPRequestHandler):
@@ -200,26 +216,93 @@ def hide_chrome(target):
         if (document.getElementById('dk-snapshot-style')) return;
         const s = document.createElement('style');
         s.id = 'dk-snapshot-style';
-        s.textContent = '.anno,.pin,.pin-tag,.c-outline,.c-dot,.mk-pin,.mk-pin-layer{display:none!important}';
+        s.textContent = '.anno,.pin,.pin-tag,.c-outline,.c-dot,.mk-pin,.mk-pin-layer{display:none!important}' +
+            '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}';
         document.head.appendChild(s);
     }""")
 
 
-def wait_stable(target, probe_js, timeout):
-    """Wait until two consecutive probes agree: the screen is laid out (fonts, images, zoom)."""
+def load_fonts(target, timeout):
+    """Force every declared font face to load, so a run never measures the fallback by accident."""
+    deadline = time.monotonic() + min(timeout, 15)
+    unloaded = 0
+    while True:
+        result = target.evaluate(FONTS_JS)
+        unloaded = result.get('unloaded', 0) if isinstance(result, dict) else 0
+        if not unloaded:
+            return 0
+        if time.monotonic() >= deadline:
+            break
+        target.wait_for_timeout(300)
+    raise MissingAsset(f'{unloaded} webfont face(s) did not load')
+
+
+class MissingAsset(RuntimeError):
+    """A CDN asset (Tailwind, Mermaid, webfont) did not load; capturing would be non-deterministic."""
+
+
+def require_dependencies(target, label):
+    """Fail instead of capturing a fallback layout when a CDN asset the page uses is missing."""
+    problems = target.evaluate("""() => {
+        const out = [];
+        const has = (part) => [...document.scripts].some((s) => s.src.includes(part));
+        if (has('cdn.tailwindcss.com')) {
+            const css = [...document.querySelectorAll('style')].map((s) => s.textContent || '').join('');
+            if (typeof window.tailwind !== 'object' || !css.includes('--tw-')) out.push('Tailwind CDN');
+        }
+        if (has('mermaid') && !window.mermaid) out.push('Mermaid CDN');
+        return out;
+    }""")
+    if problems:
+        raise MissingAsset(f'{label}: {", ".join(problems)} did not load')
+
+
+def wait_tailwind(target, timeout):
+    """Wait until the Tailwind CDN stops regenerating CSS for this screen.
+
+    The CDN re-scans the DOM after showScreen() clones a template. Sampling the rects too early
+    captures the unstyled layout (only ``--tw-`` base rules) and the badge/table sizes differ from
+    the next run. Returning only when the generated stylesheet is unchanged covers that window.
+    """
+    if not target.evaluate("() => [...document.scripts].some((s) => s.src.includes('cdn.tailwindcss.com'))"):
+        return
     last = None
     stable = 0
     deadline = time.monotonic() + min(timeout, 10)
     while time.monotonic() < deadline:
-        value = target.evaluate(probe_js)
-        if value == last:
+        shape = target.evaluate("""() => {
+            const css = [...document.querySelectorAll('style')].map((s) => s.textContent || '').join('');
+            return [css.length, css.slice(-400)];
+        }""")
+        if shape == last:
             stable += 1
-            if stable >= 2:
+            if stable >= 3:
                 return
         else:
-            stable = 0
-            last = value
+            stable, last = 0, shape
+        target.wait_for_timeout(100)
+
+
+def wait_stable(target, probe_js, timeout, arg=None, samples=3):
+    """Wait until the measured rects (not just the frame size) repeat.
+
+    Each sample is taken after two animation frames, so a font swap or a Tailwind CDN style
+    injection that changes a badge width resets the count instead of being captured mid-change.
+    """
+    last = object()
+    stable = 0
+    deadline = time.monotonic() + min(timeout, 15)
+    while time.monotonic() < deadline:
+        target.evaluate("() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        value = target.evaluate(probe_js, arg) if arg is not None else target.evaluate(probe_js)
+        if value == last:
+            stable += 1
+            if stable >= samples:
+                return value
+        else:
+            stable, last = 0, value
         target.wait_for_timeout(150)
+    return None
 
 
 def capture_wireframes(page, root, out, screen_filter, timeout):
@@ -244,9 +327,9 @@ def capture_wireframes(page, root, out, screen_filter, timeout):
                 continue
             page.evaluate("""() => Promise.all([...document.querySelectorAll('#sg-inner img')].map((i) =>
                 i.complete ? 0 : new Promise((r) => { i.onload = i.onerror = r; })))""")
-            wait_stable(page, """(sel) => { const f = document.querySelector(sel); if (!f) return null;
-                return [f.offsetWidth, f.offsetHeight, f.querySelectorAll('*').length]; }""", timeout)
-            data = page.evaluate(BOXES_ELEMENT_JS, selector)
+            wait_tailwind(page, timeout)
+            load_fonts(page, timeout)
+            data = wait_stable(page, WIREFRAME_PROBE, timeout, selector)
             if not data:
                 continue
             png = out / 'wireframes' / f'{sid}-{device}.png'
@@ -267,6 +350,7 @@ def capture_mock(page, root, out, screen_filter, timeout):
     if frame is None:
         return captured
     frame.wait_for_function("typeof window.showScreen === 'function'", timeout=timeout * 1000)
+    require_dependencies(frame, 'mock frame')
     hide_chrome(page)
     hide_chrome(frame)
     screens = frame.evaluate(SCREENS_MOCK_JS)
@@ -283,10 +367,9 @@ def capture_mock(page, root, out, screen_filter, timeout):
             hide_chrome(frame)
             frame.evaluate("""() => Promise.all([...document.querySelectorAll('.screen.active img')].map((i) =>
                 i.complete ? 0 : new Promise((r) => { i.onload = i.onerror = r; })))""")
-            wait_stable(frame, """() => { const s = document.querySelector('.screen.active');
-                return s ? [Math.round(s.getBoundingClientRect().width), Math.round(s.getBoundingClientRect().height),
-                            s.querySelectorAll('*').length] : null; }""", timeout)
-            data = frame.evaluate(BOXES_VIEWPORT_JS, '.screen.active')
+            wait_tailwind(frame, timeout)
+            load_fonts(frame, timeout)
+            data = wait_stable(frame, VIEWPORT_PROBE, timeout, '.screen.active')
             if not data:
                 continue
             png = out / 'mock' / f'{base}-{device}.png'
@@ -391,8 +474,16 @@ def run(args):
                     context = browser.new_context(viewport={'width': 1600, 'height': 1000},
                                                   device_scale_factor=1, reduced_motion='reduce')
                     page = context.new_page()
-                    page.goto(f'{base}/{files[page_name].name}', wait_until='load', timeout=args.timeout * 1000)
-                    wait_ready(page, args.timeout)
+                    for attempt in (1, 2):
+                        page.goto(f'{base}/{files[page_name].name}', wait_until='load', timeout=args.timeout * 1000)
+                        wait_ready(page, args.timeout)
+                        try:
+                            require_dependencies(page, files[page_name].name)
+                            break
+                        except MissingAsset:
+                            if attempt == 2:
+                                raise
+                            page.wait_for_timeout(1000)
                     if page_name == 'wireframes':
                         captured = capture_wireframes(page, root, out, screens, args.timeout)
                     else:
@@ -402,6 +493,9 @@ def run(args):
                     context.close()
             finally:
                 browser.close()
+    except MissingAsset as exc:
+        print(f'error: {exc} — check the network and run again', file=sys.stderr)
+        return 2
     finally:
         server.shutdown()
         server.server_close()
