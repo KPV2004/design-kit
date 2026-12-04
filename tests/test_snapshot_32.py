@@ -113,9 +113,38 @@ class Capture(unittest.TestCase):
             self.assertIsInstance(box['rect'][key], (int, float))
         self.assertTrue((self.root / 'versions' / '9.9' / 'wireframes' / 'po-list-desktop.png').exists(),
                         'no wireframe PNG')
-        # The same project and version must produce the same boxes file.
+        index = self.root / 'versions' / 'index.js'
+        version_js = self.root / 'versions' / '9.9' / 'boxes.js'
+        self.assertTrue(index.exists(), 'no versions/index.js for file:// compare')
+        self.assertTrue(version_js.exists(), 'no versions/<ver>/boxes.js')
+        first_index, first_js = index.read_bytes(), version_js.read_bytes()
+        self.assertIn(b'window.DESIGN_KIT_VERSIONS', first_index)
+        self.assertIn(b'window.DESIGN_KIT_BOXES', first_js)
+        # The same project and version must produce the same files.
         self.assertEqual(self.run_snapshot('wireframes', 'po-list'), 0)
         self.assertEqual(boxes.read_bytes(), first, 'boxes.json changed between runs')
+        self.assertEqual(index.read_bytes(), first_index, 'index.js changed between runs')
+        self.assertEqual(version_js.read_bytes(), first_js, 'boxes.js changed between runs')
+        # compare.html relies on script tags because fetch() is blocked on file://.
+        probe = self.root / 'probe.html'
+        probe.write_text('<script src="versions/index.js"></script>\n'
+                         '<script src="versions/9.9/boxes.js"></script>\n', encoding='utf-8')
+        sync_playwright = snapshot.load_playwright()
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page()
+            page.goto(probe.as_uri(), wait_until='load')
+            state = page.evaluate("""() => ({
+                schema: window.DESIGN_KIT_VERSIONS && window.DESIGN_KIT_VERSIONS.schema,
+                versions: (window.DESIGN_KIT_VERSIONS || {}).versions?.map((v) => v.version),
+                png: window.DESIGN_KIT_VERSIONS?.versions?.[0]?.pages?.wireframes?.['po-list']?.desktop?.png,
+                boxes: Object.keys(window.DESIGN_KIT_BOXES || {}),
+            })""")
+            browser.close()
+        self.assertEqual(state['schema'], 1)
+        self.assertEqual(state['versions'], ['9.9'])
+        self.assertIn('po-list-desktop.png', state['png'])
+        self.assertEqual(state['boxes'], ['9.9'])
 
     def test_mock_capture_from_the_iframe(self):
         self.assertEqual(self.run_snapshot('mock', 'po-list', version='9.8'), 0, 'snapshot failed')

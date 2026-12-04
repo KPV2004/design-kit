@@ -24,6 +24,7 @@ import json
 import re
 import sys
 import threading
+import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -202,6 +203,23 @@ def hide_chrome(target):
     }""")
 
 
+def wait_stable(target, probe_js, timeout):
+    """Wait until two consecutive probes agree: the screen is laid out (fonts, images, zoom)."""
+    last = None
+    stable = 0
+    deadline = time.monotonic() + min(timeout, 10)
+    while time.monotonic() < deadline:
+        value = target.evaluate(probe_js)
+        if value == last:
+            stable += 1
+            if stable >= 2:
+                return
+        else:
+            stable = 0
+            last = value
+        target.wait_for_timeout(150)
+
+
 def capture_wireframes(page, root, out, screen_filter, timeout):
     captured = {}
     page.evaluate("typeof window.showScreen === 'function' ? true : false") or page.wait_for_function(
@@ -222,6 +240,10 @@ def capture_wireframes(page, root, out, screen_filter, timeout):
             if not page.evaluate("""(sel) => { const e = document.querySelector(sel);
                 return !!(e && e.offsetParent && e.offsetWidth && e.offsetHeight); }""", selector):
                 continue
+            page.evaluate("""() => Promise.all([...document.querySelectorAll('#sg-inner img')].map((i) =>
+                i.complete ? 0 : new Promise((r) => { i.onload = i.onerror = r; })))""")
+            wait_stable(page, """(sel) => { const f = document.querySelector(sel); if (!f) return null;
+                return [f.offsetWidth, f.offsetHeight, f.querySelectorAll('*').length]; }""", timeout)
             data = page.evaluate(BOXES_ELEMENT_JS, selector)
             if not data:
                 continue
@@ -257,6 +279,11 @@ def capture_mock(page, root, out, screen_filter, timeout):
             page.evaluate("""(d) => { const b = document.querySelector('[data-vp="' + d + '"]'); if (b && !b.disabled) b.click(); }""", device)
             page.wait_for_timeout(250)
             hide_chrome(frame)
+            frame.evaluate("""() => Promise.all([...document.querySelectorAll('.screen.active img')].map((i) =>
+                i.complete ? 0 : new Promise((r) => { i.onload = i.onerror = r; })))""")
+            wait_stable(frame, """() => { const s = document.querySelector('.screen.active');
+                return s ? [Math.round(s.getBoundingClientRect().width), Math.round(s.getBoundingClientRect().height),
+                            s.querySelectorAll('*').length] : null; }""", timeout)
             data = frame.evaluate(BOXES_VIEWPORT_JS, '.screen.active')
             if not data:
                 continue
@@ -268,10 +295,52 @@ def capture_mock(page, root, out, screen_filter, timeout):
 
 def write_boxes(out, version, pages):
     """versions/<ver>/boxes.json — sorted, no timestamp: a rerun produces the same file."""
+    for screens in pages.values():
+        for devices in screens.values():
+            for data in devices.values():
+                data['boxes'].sort(key=lambda b: (b['component'].get('selector') or '', b['component'].get('tag') or '',
+                                                  b['component'].get('label') or ''))
     doc = {'version': 1, 'designVersion': version, 'capture': {'zoom': 1, 'deviceScaleFactor': 1},
            'pages': pages}
     out.mkdir(parents=True, exist_ok=True)
     (out / 'boxes.json').write_text(json.dumps(doc, ensure_ascii=False, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+
+
+def write_version_scripts(root, version):
+    """versions/<ver>/boxes.js for every version and versions/index.js (loadable from file://).
+
+    compare.html cannot fetch() JSON on file://; it includes these scripts with <script> tags and
+    reads window.DESIGN_KIT_* instead (docs/3.2-schema.md §3.1).
+    """
+    versions_dir = root / 'versions'
+    if not versions_dir.is_dir():
+        return
+    entries = []
+    for boxes_path in sorted(versions_dir.glob('*/boxes.json')):
+        ver = boxes_path.parent.name
+        try:
+            doc = json.loads(boxes_path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            print(f'warning: skipping {boxes_path}: not valid JSON', file=sys.stderr)
+            continue
+        payload = json.dumps(doc, ensure_ascii=False, sort_keys=True, indent=2)
+        (boxes_path.parent / 'boxes.js').write_text(
+            'window.DESIGN_KIT_BOXES = window.DESIGN_KIT_BOXES || {};\n'
+            f'window.DESIGN_KIT_BOXES[{json.dumps(ver)}] = {payload};\n', encoding='utf-8')
+        pages = {}
+        for page, screens in (doc.get('pages') or {}).items():
+            for screen, devices in (screens or {}).items():
+                for device in (devices or {}):
+                    png = boxes_path.parent / page / f'{screen}-{device}.png'
+                    item = {'boxes': f'versions/{ver}/boxes.json'}
+                    if png.exists():
+                        item['png'] = f'versions/{ver}/{page}/{screen}-{device}.png'
+                    pages.setdefault(page, {}).setdefault(screen, {})[device] = item
+        entries.append({'version': ver, 'boxes': f'versions/{ver}/boxes.json', 'pages': pages})
+    index = {'schema': 1, 'versions': entries}
+    (versions_dir / 'index.js').write_text(
+        'window.DESIGN_KIT_VERSIONS = ' + json.dumps(index, ensure_ascii=False, sort_keys=True, indent=2) + ';\n',
+        encoding='utf-8')
 
 
 def run(args):
@@ -336,6 +405,7 @@ def run(args):
         print('error: no screens were captured (check the page names, --screen and the engine)', file=sys.stderr)
         return 1
     write_boxes(out, version, collected)
+    write_version_scripts(root, version)
     count = sum(len(devices) for page in collected.values() for devices in page.values())
     print(f'Snapshotted {count} screen(s) to {out}')
     print(f'  boxes: {out / "boxes.json"}')
