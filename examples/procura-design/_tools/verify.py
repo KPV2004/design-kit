@@ -1135,11 +1135,12 @@ FEEDBACK_TYPES = ('Fix', 'Question', 'Add', 'Remove')
 TRANSIENT_CLASSES = frozenset({'pick', 'wf-pick', 'mk-pick', 'comp-hover', 'wf-comp-hover', 'mk-comp-hover'})
 TRANSIENT_DATA = frozenset({'data-wf-tab', 'data-mk-tab'})
 REVIEW_ID = re.compile(r'[A-Za-z0-9_-]{6,64}')
+ISO_UTC_MS = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$')
 
 
 def is_iso(value):
-    """ISO 8601 with a time zone (a trailing Z counts)."""
-    if not isinstance(value, str) or not value:
+    """ISO 8601 UTC with milliseconds, the only form the engine writes (`…T10:00:00.000Z`)."""
+    if not isinstance(value, str) or not ISO_UTC_MS.match(value):
         return False
     try:
         datetime.fromisoformat(value.replace('Z', '+00:00'))

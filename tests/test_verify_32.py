@@ -105,6 +105,14 @@ class Feedback(unittest.TestCase):
         self.assertTrue(has(warns, 'version 1'))
         self.assertTrue(has(warns, 'legacy comments have no author'))
 
+    def test_timestamps_must_be_utc_with_milliseconds(self):
+        """§1: the only accepted form is YYYY-MM-DDTHH:MM:SS.sssZ (N3 decision)."""
+        for bad in ('2026-12-04T10:00:00', '2026-12-04T10:00:00Z',
+                    '2026-12-04T10:00:00.000+07:00', '2026-12-04 10:00:00.000Z'):
+            with self.subTest(value=bad):
+                errs, _ = self.check(feedback_doc(comments=[comment(createdAt=bad)]))
+                self.assertTrue(has(errs, 'createdAt must be ISO 8601 UTC'))
+
     def test_transient_component_state_is_an_error(self):
         comp = comment()['component'] | {'classes': ['wf-btn', 'wf-pick'], 'data': {'data-wf-tab': ''}}
         errs, _ = self.check(feedback_doc(comments=[comment(component=comp)]))
