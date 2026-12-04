@@ -8,6 +8,7 @@ Browser checks (JS errors, annotation visibility) run only if playwright is inst
 """
 import re
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -1090,6 +1091,9 @@ def main(folder):
     usability_checks(folder, ids_inv)
     p1_checks(inv, spec)
     p2_checks(folder, inv, design, spec)
+    feedback_checks(folder)
+    export_checks(folder)
+    boxes_checks(folder)
 
     # --- version
     dv = re.search(r'Version:\s*([\d.]+)', design)
@@ -1120,6 +1124,439 @@ CONTRAST_JS = """(sel) => {
   });
   return [...new Set(out)];
 }"""
+
+
+
+# --- 3.2 collaboration artefacts: shared feedback files, React export, version boxes (all optional)
+FEEDBACK_MAX_BYTES = 524_288
+FEEDBACK_MAX_COMMENTS = 2_000
+FEEDBACK_STATUSES = ('open', 'answered', 'done')
+FEEDBACK_TYPES = ('Fix', 'Question', 'Add', 'Remove')
+TRANSIENT_CLASSES = frozenset({'pick', 'wf-pick', 'mk-pick', 'comp-hover', 'wf-comp-hover', 'mk-comp-hover'})
+TRANSIENT_DATA = frozenset({'data-wf-tab', 'data-mk-tab'})
+REVIEW_ID = re.compile(r'[A-Za-z0-9_-]{6,64}')
+HTML_TAGS = frozenset('a abbr b blockquote br button code div em fieldset figure footer form h1 h2 h3 h4 h5 h6 hr i img input label legend li main nav ol option p pre section select small span strong summary table tbody td textarea tfoot th thead tr u ul'.split())
+
+
+def is_iso(value):
+    """ISO 8601 with a time zone (a trailing Z counts)."""
+    if not isinstance(value, str) or not value:
+        return False
+    try:
+        datetime.fromisoformat(value.replace('Z', '+00:00'))
+        return True
+    except ValueError:
+        return False
+
+
+def _rel(path, folder):
+    try:
+        return str(path.relative_to(folder))
+    except ValueError:
+        return str(path)
+
+
+def _feedback_comment(where, index, c, seen, now):
+    """One comment of a 3.2 feedback file (docs/3.2-schema.md §1.2/§1.3)."""
+    if not isinstance(c, dict):
+        err(f'{where}: comment #{index + 1} is not an object')
+        return
+    cid = c.get('id')
+    label = f'comment {cid!r}' if isinstance(cid, str) else f'comment #{index + 1}'
+    if not isinstance(cid, str) or not REVIEW_ID.fullmatch(cid):
+        err(f'{where}: {label}: id must match [A-Za-z0-9_-]{{6,64}}')
+    elif cid in seen:
+        err(f'{where}: {label}: duplicate id (first at #{seen[cid] + 1})')
+    else:
+        seen[cid] = index
+    key = c.get('key')
+    if not isinstance(key, str) or not (key.startswith('screen:') or key.startswith('diagram:')):
+        err(f'{where}: {label}: key must be "screen:<id>" or "diagram:<title>"')
+    author = c.get('author')
+    if not isinstance(author, str) or not 1 <= len(author) <= 60:
+        err(f'{where}: {label}: author must be 1–60 characters')
+    for field in ('createdAt', 'updatedAt'):
+        if not is_iso(c.get(field)):
+            err(f'{where}: {label}: {field} must be ISO 8601 UTC')
+    status = c.get('status')
+    if status is None:
+        if 'done' in c:
+            warn(f'{where}: {label}: no status yet (legacy done flag) — the engine upgrades it on the next save')
+        else:
+            err(f'{where}: {label}: status is required (open/answered/done)')
+    elif status not in FEEDBACK_STATUSES:
+        err(f'{where}: {label}: status {status!r} must be open, answered or done')
+    typ = c.get('type')
+    if typ is None:
+        err(f'{where}: {label}: type is required (Fix/Question/Add/Remove)')
+    elif typ not in FEEDBACK_TYPES:
+        warn(f'{where}: {label}: type {typ!r} is not one of Fix/Question/Add/Remove (kept as legacy)')
+    text = c.get('text')
+    if not isinstance(text, str):
+        err(f'{where}: {label}: text must be a string')
+    elif len(text) > 8000:
+        err(f'{where}: {label}: text is {len(text)} characters (max 8000)')
+    deleted = c.get('deleted', False)
+    if not isinstance(deleted, bool):
+        err(f'{where}: {label}: deleted must be true or false')
+        deleted = False
+    deleted_at = c.get('deletedAt')
+    if deleted:
+        if not is_iso(deleted_at):
+            err(f'{where}: {label}: a deleted comment needs deletedAt (ISO 8601)')
+        else:
+            try:
+                then = datetime.fromisoformat(deleted_at.replace('Z', '+00:00'))
+                if then.tzinfo is None:
+                    then = then.replace(tzinfo=timezone.utc)
+                if now - then > timedelta(days=90):
+                    warn(f'{where}: {label}: deleted more than 90 days ago — archive it if it is no longer needed')
+            except ValueError:
+                pass
+    elif deleted_at is not None:
+        warn(f'{where}: {label}: deletedAt is set but deleted is false')
+    replies = c.get('replies', [])
+    if not isinstance(replies, list):
+        err(f'{where}: {label}: replies must be an array')
+        replies = []
+    elif len(replies) > 50:
+        err(f'{where}: {label}: {len(replies)} replies (max 50)')
+    seen_replies = set()
+    for j, r in enumerate(replies):
+        rlabel = f'{label} reply #{j + 1}'
+        if not isinstance(r, dict):
+            err(f'{where}: {rlabel}: not an object')
+            continue
+        rid = r.get('id')
+        if not isinstance(rid, str) or not REVIEW_ID.fullmatch(rid):
+            err(f'{where}: {rlabel}: id must match [A-Za-z0-9_-]{{6,64}}')
+        elif rid in seen_replies:
+            err(f'{where}: {rlabel}: duplicate reply id {rid!r}')
+        else:
+            seen_replies.add(rid)
+        rauthor = r.get('author')
+        if not isinstance(rauthor, str) or not 1 <= len(rauthor) <= 60:
+            err(f'{where}: {rlabel}: author must be 1–60 characters')
+        rtext = r.get('text')
+        if not isinstance(rtext, str):
+            err(f'{where}: {rlabel}: text must be a string')
+        elif len(rtext) > 4000:
+            err(f'{where}: {rlabel}: text is {len(rtext)} characters (max 4000)')
+        if not is_iso(r.get('at')):
+            err(f'{where}: {rlabel}: at must be ISO 8601 UTC')
+    comp = c.get('component')
+    if comp is not None:
+        if not isinstance(comp, dict):
+            err(f'{where}: {label}: component must be an object or null')
+        else:
+            if not isinstance(comp.get('tag'), str) or not comp.get('tag'):
+                err(f'{where}: {label}: component.tag is required')
+            if not isinstance(comp.get('selector'), str):
+                err(f'{where}: {label}: component.selector is required')
+            classes = comp.get('classes', [])
+            if not isinstance(classes, list) or not all(isinstance(x, str) for x in classes):
+                err(f'{where}: {label}: component.classes must be an array of strings')
+            else:
+                bad = sorted(set(classes) & TRANSIENT_CLASSES)
+                if bad:
+                    err(f'{where}: {label}: transient class(es) {bad} must not be saved in the component identity')
+            data = comp.get('data', {})
+            if not isinstance(data, dict):
+                err(f'{where}: {label}: component.data must be an object')
+            else:
+                bad = sorted(k for k in data if k in TRANSIENT_DATA or k.startswith('data-c'))
+                if bad:
+                    err(f'{where}: {label}: transient attribute(s) {bad} must not be saved in the component identity')
+    anchor = c.get('anchor')
+    if anchor is not None:
+        if not isinstance(anchor, dict):
+            err(f'{where}: {label}: anchor must be an object or null')
+        else:
+            if not isinstance(anchor.get('frame'), str) or not anchor.get('frame'):
+                err(f'{where}: {label}: anchor.frame is required')
+            if type(anchor.get('frameIndex')) is not int:
+                err(f'{where}: {label}: anchor.frameIndex must be an integer')
+            for axis in ('x', 'y'):
+                value = anchor.get(axis)
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    err(f'{where}: {label}: anchor.{axis} must be a number')
+
+
+def feedback_checks(folder):
+    """feedback/*.json written by serve.py: schema, ids, timestamps, limits, tombstones (3.2 §5.1)."""
+    import json
+
+    directory = folder / 'feedback'
+    if not directory.is_dir():
+        return
+    now = datetime.now(timezone.utc)
+    for path in sorted(directory.glob('*.json')):
+        where = _rel(path, folder)
+        try:
+            size = path.stat().st_size
+        except OSError as e:
+            err(f'{where}: cannot read — {e}')
+            continue
+        if size > FEEDBACK_MAX_BYTES:
+            err(f'{where}: {size} bytes is over the {FEEDBACK_MAX_BYTES}-byte limit')
+            continue
+        if size > FEEDBACK_MAX_BYTES * 0.8:
+            warn(f'{where}: {size} bytes is over 80% of the size limit')
+        try:
+            doc = json.loads(path.read_text(encoding='utf-8'))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+            err(f'{where}: not valid UTF-8 JSON — {e}')
+            continue
+        if isinstance(doc, list):
+            warn(f'{where}: version 1 (a bare array) — the engine upgrades it on the next save')
+            comments = doc
+        elif isinstance(doc, dict):
+            comments = doc.get('comments')
+            if doc.get('version') != 2:
+                err(f'{where}: version must be 2, found {doc.get("version")!r}')
+            if doc.get('page') != path.stem:
+                err(f'{where}: page {doc.get("page")!r} does not match the file name {path.stem!r}')
+            if path.stem not in ('wireframes', 'mock'):
+                warn(f'{where}: {path.stem!r} is not a page the server serves (wireframes, mock)')
+            if type(doc.get('revision')) is not int or doc.get('revision', -1) < 0:
+                err(f'{where}: revision must be an integer ≥ 0, found {doc.get("revision")!r}')
+            updated = doc.get('updatedAt')
+            if updated is not None and not is_iso(updated):
+                err(f'{where}: updatedAt is not ISO 8601: {updated!r}')
+            if not isinstance(comments, list):
+                err(f'{where}: comments must be an array')
+                continue
+        else:
+            err(f'{where}: top level must be an object (version 2) or a legacy array')
+            continue
+        if len(comments) > FEEDBACK_MAX_COMMENTS:
+            err(f'{where}: {len(comments)} comments is over the {FEEDBACK_MAX_COMMENTS} limit')
+        seen = {}
+        for index, comment in enumerate(comments):
+            _feedback_comment(where, index, comment, seen, now)
+
+
+def jsx_errors(src):
+    """Structural check of an exported .tsx file without Node: balanced tags, braces and quotes.
+
+    It is deliberately conservative (JSX inside {…} is skipped) — enough to catch a broken export,
+    not a replacement for a TypeScript parser.
+    """
+    out = []
+    s = re.sub(r'\{/\*.*?\*/\}', '', src, flags=re.S)
+    stack = []
+    i, n, brace = 0, len(s), 0
+    while i < n:
+        ch = s[i]
+        if ch in '\'"`':
+            quote, i = ch, i + 1
+            while i < n:
+                if s[i] == '\\':
+                    i += 2
+                    continue
+                if s[i] == quote:
+                    break
+                i += 1
+            if i >= n:
+                out.append(f'unclosed {quote} string')
+                break
+            i += 1
+            continue
+        if ch == '{':
+            brace += 1
+            i += 1
+            continue
+        if ch == '}':
+            brace -= 1
+            if brace < 0:
+                out.append('unbalanced }')
+                brace = 0
+            i += 1
+            continue
+        if ch == '<' and not (i and (s[i - 1].isalnum() or s[i - 1] in '_$')):
+            closing = re.match(r'</\s*([A-Za-z][\w.:-]*)?\s*>', s[i:])
+            if closing:
+                name = closing.group(1) or ''
+                if not stack:
+                    out.append(f'closing </{name}> with no open tag')
+                elif stack[-1] != name:
+                    out.append(f'closing </{name}> does not match <{stack[-1]}>')
+                else:
+                    stack.pop()
+                i += closing.end()
+                continue
+            opening = re.match(r'<\s*([A-Za-z][\w.:-]*)?((?:\{[^{}]*\}|"[^"]*"|\'[^\']*\'|[^>"\'{])*?)(/?)>', s[i:], re.S)
+            if opening:
+                name = opening.group(1) or ''
+                jsx = not name or name[0].isupper() or '-' in name or name in HTML_TAGS
+                if jsx:
+                    if opening.group(3) != '/':
+                        stack.append(name)
+                    i += opening.end()
+                    continue
+            i += 1
+            continue
+        i += 1
+    if stack:
+        out.append(f'unclosed <{stack[-1]}>')
+    if brace:
+        out.append('unbalanced { } braces')
+    return out
+
+
+EXPORT_FORBIDDEN = (
+    (r'\bclass\s*=', 'use className, not class'),
+    (r'\bfor\s*=', 'use htmlFor, not for'),
+    (r'\bonclick\s*=', 'engine onclick is not exported — leave a TODO comment instead'),
+    (r'<script\b', 'a <script> block must not be exported'),
+    (r'<iframe\b', 'an <iframe> must not be exported'),
+    (r'data-(?:c|mc)id\s*=', 'comment anchors must not be exported'),
+)
+
+
+def export_checks(folder):
+    """export/react/ from export_react.py: structure, manifest, mapped components, imports (3.2 §5.2)."""
+    import json
+
+    root = folder / 'export' / 'react'
+    if not root.is_dir():
+        return
+    files = sorted(root.glob('screens/*.tsx')) + sorted(root.glob('components/*.tsx'))
+    if not files:
+        warn('export/react/ exists but has no .tsx files — run export_react.py')
+        return
+    mapped, known = set(), set()
+    manifest_path = root / 'manifest.json'
+    if not manifest_path.exists():
+        err('export/react/manifest.json is missing — verify cannot tell a mapped file from a generated one')
+    else:
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        except (OSError, json.JSONDecodeError) as e:
+            err(f'export/react/manifest.json: not valid JSON — {e}')
+            manifest = None
+        if isinstance(manifest, dict):
+            if manifest.get('version') != 1:
+                err(f'export/react/manifest.json: version must be 1, found {manifest.get("version")!r}')
+            screens = manifest.get('screens')
+            if not isinstance(screens, list) or not screens:
+                err('export/react/manifest.json: screens must be a non-empty array')
+            for screen in screens if isinstance(screens, list) else []:
+                if not isinstance(screen, dict):
+                    err('export/react/manifest.json: a screen entry is not an object')
+                    continue
+                rel = screen.get('file')
+                if not isinstance(rel, str) or not rel:
+                    err('export/react/manifest.json: a screen entry has no file')
+                elif not (root / rel).exists():
+                    err(f'export/react/manifest.json: lists {rel} but the file is missing')
+                for entry in screen.get('mapped') or []:
+                    if isinstance(entry, dict) and isinstance(entry.get('class'), str):
+                        for token in entry['class'].split():
+                            if token.startswith('mk-'):
+                                mapped.add(token)
+                known.add(screen.get('id') if isinstance(screen.get('id'), str) else '')
+            for name in manifest.get('generated') or []:
+                if not isinstance(name, str) or not name:
+                    continue
+                if not (root / 'components' / f'{name}.tsx').exists():
+                    err(f'export/react/manifest.json: generated component {name!r} has no components/{name}.tsx')
+    for path in files:
+        where = _rel(path, folder)
+        try:
+            src = path.read_text(encoding='utf-8')
+        except OSError as e:
+            err(f'{where}: cannot read — {e}')
+            continue
+        for problem in jsx_errors(src):
+            err(f'{where}: {problem}')
+        for pattern, message in EXPORT_FORBIDDEN:
+            if re.search(pattern, src, re.I):
+                err(f'{where}: {message}')
+        if mapped and path.parent.name == 'screens':
+            tokens = set()
+            for cls in re.findall(r'className="([^"]*)"', src):
+                tokens.update(cls.split())
+            left = sorted(tokens & mapped)
+            if left:
+                err(f'{where}: mapped class(es) {left} still appear — render the Code component instead')
+        for spec in re.findall(r"from\s+['\"]([^'\"]+)['\"]", src):
+            if not spec.startswith('.'):
+                continue  # packages and the project's @/ alias cannot be resolved here
+            base = (path.parent / spec)
+            if not any((base.parent / (base.name + ext)).exists() or (base / ('index' + ext)).exists() for ext in ('.tsx', '.ts')):
+                err(f'{where}: import {spec!r} does not resolve to a .tsx/.ts file')
+
+
+def boxes_checks(folder):
+    """versions/<ver>/boxes.json from snapshot.py: shape and rects (3.2 §5.3)."""
+    import json
+
+    for path in sorted((folder / 'versions').glob('*/boxes.json')):
+        where = _rel(path, folder)
+        try:
+            doc = json.loads(path.read_text(encoding='utf-8'))
+        except (OSError, json.JSONDecodeError) as e:
+            err(f'{where}: not valid JSON — {e}')
+            continue
+        if not isinstance(doc, dict):
+            err(f'{where}: top level must be an object')
+            continue
+        if doc.get('version') != 1:
+            err(f'{where}: version must be 1, found {doc.get("version")!r}')
+        if doc.get('designVersion') != path.parent.name:
+            err(f'{where}: designVersion {doc.get("designVersion")!r} does not match the folder {path.parent.name!r}')
+        if not is_iso(doc.get('generatedAt')):
+            err(f'{where}: generatedAt must be ISO 8601')
+        pages = doc.get('pages')
+        if not isinstance(pages, dict):
+            err(f'{where}: pages must be an object')
+            continue
+        for page, screens in sorted(pages.items()):
+            if not isinstance(screens, dict):
+                err(f'{where}: pages.{page} must be an object of screens')
+                continue
+            for screen, devices in sorted(screens.items()):
+                if not isinstance(devices, dict):
+                    err(f'{where}: page {page} screen {screen} must be an object of devices')
+                    continue
+                for device, data in sorted(devices.items()):
+                    spot = f'{where}: {page}/{screen}/{device}'
+                    if device not in ('desktop', 'tablet', 'mobile'):
+                        warn(f'{spot}: unknown device (desktop, tablet, mobile)')
+                    if not isinstance(data, dict):
+                        err(f'{spot}: must be an object')
+                        continue
+                    frame = data.get('frame')
+                    if not isinstance(frame, dict) or not all(isinstance(frame.get(k), (int, float)) and not isinstance(frame.get(k), bool) and frame.get(k) > 0 for k in ('w', 'h')):
+                        err(f'{spot}: frame needs positive w and h')
+                    boxes = data.get('boxes')
+                    if not isinstance(boxes, list):
+                        err(f'{spot}: boxes must be an array')
+                        continue
+                    for index, box in enumerate(boxes):
+                        label = f'{spot} box #{index + 1}'
+                        if not isinstance(box, dict):
+                            err(f'{label}: not an object')
+                            continue
+                        comp = box.get('component')
+                        if not isinstance(comp, dict) or not isinstance(comp.get('tag'), str) or not isinstance(comp.get('selector'), str):
+                            err(f'{label}: component needs tag and selector')
+                        rect = box.get('rect')
+                        if not isinstance(rect, dict):
+                            err(f'{label}: rect must be an object')
+                            continue
+                        for axis in ('x', 'y', 'w', 'h'):
+                            value = rect.get(axis)
+                            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                                err(f'{label}: rect.{axis} must be a number')
+                        if isinstance(rect.get('w'), (int, float)) and rect.get('w') <= 0:
+                            err(f'{label}: rect.w must be positive')
+                        if isinstance(rect.get('h'), (int, float)) and rect.get('h') <= 0:
+                            err(f'{label}: rect.h must be positive')
+                    png = path.parent / page / f'{screen}-{device}.png'
+                    if not png.exists():
+                        warn(f'{spot}: no screenshot at {png.relative_to(folder)}')
 
 
 def usability_checks(folder, ids_inv):

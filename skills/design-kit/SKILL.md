@@ -190,6 +190,15 @@ Exports made by older, Thai-language engines use the same shape with `**แก�
 5. **Answer** every **Question** item. Save the export into `feedback/done/`.
 6. **Report** a table: item → done / changed differently (why) / needs answer; list files changed; remind the user to click "Clear done items" in the wireframe (comments live in their browser).
 
+### Shared review (3.2)
+A project can share comments through the tiny server that ships with the tools: run
+`python3 _tools/serve.py` and open the pages at `http://127.0.0.1:8932/wireframes.html` (not `file://`).
+The engine asks `/_feedback/ping`; with a server it reads and writes `feedback/<page>.json`, and
+without one — `file://`, claude.ai, no server — it keeps the 3.1 localStorage behaviour. The server
+has no CORS and no auth and binds `127.0.0.1`: open the pages through it, never by double-clicking the
+file. Each comment carries `id`, `author`, `createdAt`/`updatedAt`, `status` (`open`/`answered`/`done`),
+`text` and `replies[]`, so an agent can read the file, answer and set the status without the UI.
+
 ## Migrating a v2.0.0 project
 
 From 3.0 (unreleased), `verify.py` errors on projects that lack the hand-off tables. To bring a v2.0.0 project up to date (keep every ID and screen unchanged):
