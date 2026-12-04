@@ -5,6 +5,7 @@ Run: python -m unittest discover -s tests -p 'test_verify_32.py'
 """
 import importlib
 import json
+import shutil
 import sys
 import tempfile
 import unittest
@@ -13,6 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'skills' / 'design-kit' / 'scripts'))
 verify = importlib.import_module('verify')
+export_react = importlib.import_module('export_react')
 
 
 def run(fn, *args):
@@ -93,6 +95,15 @@ class Feedback(unittest.TestCase):
     def test_legacy_array_warns(self):
         _, warns = self.check(None, raw=json.dumps([comment()]))
         self.assertTrue(has(warns, 'version 1'))
+
+    def test_legacy_v1_comment_is_readable_not_an_error(self):
+        """A 3.1 bare array has no author/createdAt/updatedAt yet (schema §5.1, issue 32-02)."""
+        v1 = {'id': 'c-legacy1', 'key': 'screen:po-list', 'type': 'Fix', 'text': 'Move it',
+              'done': False, 'at': '2026-12-01T10:00:00.000Z'}
+        errs, warns = self.check(None, raw=json.dumps([v1]))
+        self.assertEqual(errs, [], 'a legacy v1 comment must only warn')
+        self.assertTrue(has(warns, 'version 1'))
+        self.assertTrue(has(warns, 'legacy comments have no author'))
 
     def test_transient_component_state_is_an_error(self):
         comp = comment()['component'] | {'classes': ['wf-btn', 'wf-pick'], 'data': {'data-wf-tab': ''}}
@@ -187,6 +198,34 @@ class Export(unittest.TestCase):
         errs, _ = self.check(screen='export function X() { return <div><span></div>; }\n')
         self.assertTrue(has(errs, 'does not match'))
 
+    def test_full_html5_and_svg_tags_are_not_false_errors(self):
+        """aside/header/article/dialog/svg were missing from the tag list (issue 32-01)."""
+        screen = """export function PoDetail() {
+  return (
+    <article className="a">
+      <header><h1>Detail</h1></header>
+      <aside><dl><dt>Qty</dt><dd>3</dd></dl></aside>
+      <dialog open><p>Hi</p></dialog>
+      <figure><figcaption>Cap</figcaption></figure>
+      <svg viewBox="0 0 10 10"><path d="M0 0h10v10z" /></svg>
+    </article>
+  );
+}
+"""
+        self.assertEqual(self.check(screen=screen), ([], []))
+
+    def test_real_example_export_has_no_export_errors(self):
+        """verify must accept the file export_react.py generates from the example (issue 32-01)."""
+        example = ROOT / 'examples' / 'procura-design'
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            for name in ('design.md', 'wireframes.html', 'mock.html'):
+                shutil.copy2(example / name, root / name)
+            shutil.copytree(example / '_engine', root / '_engine')
+            self.assertEqual(export_react.main([str(root)]), 0, 'export_react failed')
+            errs, _ = run(verify.export_checks, root)
+            self.assertEqual(errs, [], f'verify rejected a valid export: {errs}')
+
     def test_mapped_class_left(self):
         screen = SCREEN.replace('<Button variant="primary">', '<div className="mk-btn mk-btn-primary">')
         errs, _ = self.check(screen=screen)
@@ -243,6 +282,14 @@ class Boxes(unittest.TestCase):
         self.assertTrue(has(errs, 'version must be 1'))
         self.assertTrue(has(errs, 'rect.x must be a number'))
         self.assertTrue(has(errs, 'rect.w must be positive'))
+
+    def test_negative_rect_is_an_error(self):
+        """rect is CSS px from the frame origin, so x/y are never negative (issue 32-03)."""
+        doc = self.doc()
+        doc['pages']['wireframes']['po-list']['desktop']['boxes'][0]['rect']['x'] = -5
+        folder = self.scaffold(doc)
+        errs, _ = run(verify.boxes_checks, folder)
+        self.assertTrue(has(errs, 'rect.x must be ≥ 0'))
 
     def test_missing_png_warns(self):
         folder = self.scaffold(self.doc(), png=False)

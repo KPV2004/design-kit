@@ -1135,7 +1135,6 @@ FEEDBACK_TYPES = ('Fix', 'Question', 'Add', 'Remove')
 TRANSIENT_CLASSES = frozenset({'pick', 'wf-pick', 'mk-pick', 'comp-hover', 'wf-comp-hover', 'mk-comp-hover'})
 TRANSIENT_DATA = frozenset({'data-wf-tab', 'data-mk-tab'})
 REVIEW_ID = re.compile(r'[A-Za-z0-9_-]{6,64}')
-HTML_TAGS = frozenset('a abbr b blockquote br button code div em fieldset figure footer form h1 h2 h3 h4 h5 h6 hr i img input label legend li main nav ol option p pre section select small span strong summary table tbody td textarea tfoot th thead tr u ul'.split())
 
 
 def is_iso(value):
@@ -1156,8 +1155,12 @@ def _rel(path, folder):
         return str(path)
 
 
-def _feedback_comment(where, index, c, seen, now):
-    """One comment of a 3.2 feedback file (docs/3.2-schema.md §1.2/§1.3)."""
+def _feedback_comment(where, index, c, seen, now, legacy=False):
+    """One comment of a 3.2 feedback file (docs/3.2-schema.md §1.2/§1.3).
+
+    ``legacy`` is a version 1 bare array: 3.2-only fields (author, createdAt, updatedAt) arrive
+    with the first save, so their absence is not an error (schema §5.1).
+    """
     if not isinstance(c, dict):
         err(f'{where}: comment #{index + 1} is not an object')
         return
@@ -1173,14 +1176,18 @@ def _feedback_comment(where, index, c, seen, now):
     if not isinstance(key, str) or not (key.startswith('screen:') or key.startswith('diagram:')):
         err(f'{where}: {label}: key must be "screen:<id>" or "diagram:<title>"')
     author = c.get('author')
-    if not isinstance(author, str) or not 1 <= len(author) <= 60:
+    if legacy:
+        if author is not None and (not isinstance(author, str) or not 1 <= len(author) <= 60):
+            warn(f'{where}: {label}: author must be 1–60 characters')
+    elif not isinstance(author, str) or not 1 <= len(author) <= 60:
         err(f'{where}: {label}: author must be 1–60 characters')
-    for field in ('createdAt', 'updatedAt'):
-        if not is_iso(c.get(field)):
-            err(f'{where}: {label}: {field} must be ISO 8601 UTC')
+    if not legacy:
+        for field in ('createdAt', 'updatedAt'):
+            if not is_iso(c.get(field)):
+                err(f'{where}: {label}: {field} must be ISO 8601 UTC')
     status = c.get('status')
     if status is None:
-        if 'done' in c:
+        if legacy or 'done' in c:
             warn(f'{where}: {label}: no status yet (legacy done flag) — the engine upgrades it on the next save')
         else:
             err(f'{where}: {label}: status is required (open/answered/done)')
@@ -1188,7 +1195,10 @@ def _feedback_comment(where, index, c, seen, now):
         err(f'{where}: {label}: status {status!r} must be open, answered or done')
     typ = c.get('type')
     if typ is None:
-        err(f'{where}: {label}: type is required (Fix/Question/Add/Remove)')
+        if legacy:
+            warn(f'{where}: {label}: type is added on the next save (legacy comment)')
+        else:
+            err(f'{where}: {label}: type is required (Fix/Question/Add/Remove)')
     elif typ not in FEEDBACK_TYPES:
         warn(f'{where}: {label}: type {typ!r} is not one of Fix/Question/Add/Remove (kept as legacy)')
     text = c.get('text')
@@ -1311,8 +1321,11 @@ def feedback_checks(folder):
             continue
         if isinstance(doc, list):
             warn(f'{where}: version 1 (a bare array) — the engine upgrades it on the next save')
+            warn(f'{where}: legacy comments have no author/createdAt/updatedAt until migrated — the engine adds them on the next save')
             comments = doc
+            legacy = True
         elif isinstance(doc, dict):
+            legacy = False
             comments = doc.get('comments')
             if doc.get('version') != 2:
                 err(f'{where}: version must be 2, found {doc.get("version")!r}')
@@ -1335,7 +1348,7 @@ def feedback_checks(folder):
             err(f'{where}: {len(comments)} comments is over the {FEEDBACK_MAX_COMMENTS} limit')
         seen = {}
         for index, comment in enumerate(comments):
-            _feedback_comment(where, index, comment, seen, now)
+            _feedback_comment(where, index, comment, seen, now, legacy=legacy)
 
 
 def jsx_errors(src):
@@ -1375,7 +1388,7 @@ def jsx_errors(src):
                 brace = 0
             i += 1
             continue
-        if ch == '<' and not (i and (s[i - 1].isalnum() or s[i - 1] in '_$')):
+        if ch == '<':
             closing = re.match(r'</\s*([A-Za-z][\w.:-]*)?\s*>', s[i:])
             if closing:
                 name = closing.group(1) or ''
@@ -1387,15 +1400,19 @@ def jsx_errors(src):
                     stack.pop()
                 i += closing.end()
                 continue
+            # "a < b" and `Array<string>` are not tags; a closing tag after text is.
+            if i and (s[i - 1].isalnum() or s[i - 1] in '_$'):
+                i += 1
+                continue
             opening = re.match(r'<\s*([A-Za-z][\w.:-]*)?((?:\{[^{}]*\}|"[^"]*"|\'[^\']*\'|[^>"\'{])*?)(/?)>', s[i:], re.S)
             if opening:
-                name = opening.group(1) or ''
-                jsx = not name or name[0].isupper() or '-' in name or name in HTML_TAGS
-                if jsx:
-                    if opening.group(3) != '/':
-                        stack.append(name)
-                    i += opening.end()
-                    continue
+                # Every well-formed tag in an exported .tsx is JSX. Accepting any name (aside,
+                # header, svg, path, dialog, web components, …) keeps this check in line with
+                # export_react.structural_errors() instead of rejecting valid HTML5.
+                if opening.group(3) != '/':
+                    stack.append(opening.group(1) or '')
+                i += opening.end()
+                continue
             i += 1
             continue
         i += 1
@@ -1552,6 +1569,9 @@ def boxes_checks(folder):
                             value = rect.get(axis)
                             if isinstance(value, bool) or not isinstance(value, (int, float)):
                                 err(f'{label}: rect.{axis} must be a number')
+                        for axis in ('x', 'y'):
+                            if isinstance(rect.get(axis), (int, float)) and not isinstance(rect.get(axis), bool) and rect.get(axis) < 0:
+                                err(f'{label}: rect.{axis} must be ≥ 0')
                         if isinstance(rect.get('w'), (int, float)) and rect.get('w') <= 0:
                             err(f'{label}: rect.w must be positive')
                         if isinstance(rect.get('h'), (int, float)) and rect.get('h') <= 0:

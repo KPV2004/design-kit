@@ -8,7 +8,9 @@ install it and exits 0: a missing browser is not a project error.
                                [--screen id[,id]] [--timeout 30]
 
 Output (docs/3.2-schema.md §3):
+    versions/index.js                     (array of versions + pages, for file:// compare)
     versions/<ver>/boxes.json
+    versions/<ver>/boxes.js               (window.DESIGN_KIT_BOXES[<ver>])
     versions/<ver>/wireframes/<screen>-<device>.png
     versions/<ver>/mock/<screen>-<device>.png
 
@@ -306,11 +308,18 @@ def write_boxes(out, version, pages):
     (out / 'boxes.json').write_text(json.dumps(doc, ensure_ascii=False, indent=2, sort_keys=True) + '\n', encoding='utf-8')
 
 
+def _version_key(value):
+    """1.2 before 1.10: compare.html lists versions oldest first."""
+    return [(0, int(part)) if part.isdigit() else (1, part) for part in re.split(r'(\d+)', value)]
+
+
 def write_version_scripts(root, version):
     """versions/<ver>/boxes.js for every version and versions/index.js (loadable from file://).
 
     compare.html cannot fetch() JSON on file://; it includes these scripts with <script> tags and
-    reads window.DESIGN_KIT_* instead (docs/3.2-schema.md §3.1).
+    reads window.DESIGN_KIT_* instead (docs/3.2-schema.md §3.1). index.js is a bare array because
+    compare.html checks Array.isArray(window.DESIGN_KIT_VERSIONS), and pages[<page>] is an array of
+    screen ids (the compare select options).
     """
     versions_dir = root / 'versions'
     if not versions_dir.is_dir():
@@ -329,17 +338,12 @@ def write_version_scripts(root, version):
             f'window.DESIGN_KIT_BOXES[{json.dumps(ver)}] = {payload};\n', encoding='utf-8')
         pages = {}
         for page, screens in (doc.get('pages') or {}).items():
-            for screen, devices in (screens or {}).items():
-                for device in (devices or {}):
-                    png = boxes_path.parent / page / f'{screen}-{device}.png'
-                    item = {'boxes': f'versions/{ver}/boxes.json'}
-                    if png.exists():
-                        item['png'] = f'versions/{ver}/{page}/{screen}-{device}.png'
-                    pages.setdefault(page, {}).setdefault(screen, {})[device] = item
-        entries.append({'version': ver, 'boxes': f'versions/{ver}/boxes.json', 'pages': pages})
-    index = {'schema': 1, 'versions': entries}
+            if isinstance(screens, dict):
+                pages[page] = sorted(screens)
+        entries.append({'version': ver, 'pages': pages})
+    entries.sort(key=lambda entry: _version_key(entry['version']))
     (versions_dir / 'index.js').write_text(
-        'window.DESIGN_KIT_VERSIONS = ' + json.dumps(index, ensure_ascii=False, sort_keys=True, indent=2) + ';\n',
+        'window.DESIGN_KIT_VERSIONS = ' + json.dumps(entries, ensure_ascii=False, sort_keys=True, indent=2) + ';\n',
         encoding='utf-8')
 
 

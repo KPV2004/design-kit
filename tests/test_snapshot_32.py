@@ -135,16 +135,42 @@ class Capture(unittest.TestCase):
             page = browser.new_page()
             page.goto(probe.as_uri(), wait_until='load')
             state = page.evaluate("""() => ({
-                schema: window.DESIGN_KIT_VERSIONS && window.DESIGN_KIT_VERSIONS.schema,
-                versions: (window.DESIGN_KIT_VERSIONS || {}).versions?.map((v) => v.version),
-                png: window.DESIGN_KIT_VERSIONS?.versions?.[0]?.pages?.wireframes?.['po-list']?.desktop?.png,
+                isArray: Array.isArray(window.DESIGN_KIT_VERSIONS),
+                versions: (window.DESIGN_KIT_VERSIONS || []).map((v) => v.version),
+                pages: window.DESIGN_KIT_VERSIONS[0].pages,
                 boxes: Object.keys(window.DESIGN_KIT_BOXES || {}),
             })""")
             browser.close()
-        self.assertEqual(state['schema'], 1)
+        self.assertTrue(state['isArray'], 'compare.html needs DESIGN_KIT_VERSIONS to be an array')
         self.assertEqual(state['versions'], ['9.9'])
-        self.assertIn('po-list-desktop.png', state['png'])
+        self.assertEqual(state['pages']['wireframes'], ['po-list'], 'pages[page] must be an array of screen ids')
         self.assertEqual(state['boxes'], ['9.9'])
+
+    def test_compare_html_loads_the_generated_index_on_file(self):
+        """F2 end to end: snapshot output is what compare.html reads on file:// (issue 32-04)."""
+        self.assertEqual(self.run_snapshot('wireframes', 'po-list', version='9.8'), 0)
+        self.assertEqual(self.run_snapshot('wireframes', 'po-list', version='9.9'), 0)
+        shutil.copy2(ROOT / 'skills' / 'design-kit' / 'assets' / 'project' / 'compare.html',
+                     self.root / 'compare.html')
+        sync_playwright = snapshot.load_playwright()
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page()
+            page.goto((self.root / 'compare.html').as_uri(), wait_until='load')
+            page.wait_for_function("() => Array.isArray(window.DESIGN_KIT_VERSIONS) && "
+                                   "document.querySelector('#ver-a') && "
+                                   "document.querySelector('#ver-a').options.length >= 2 && "
+                                   "document.querySelector('#empty').hidden && "
+                                   "document.querySelector('#screen').options.length > 0")
+            state = page.evaluate("""() => ({
+                title: document.querySelector('#empty-title')?.textContent || '',
+                order: window.DESIGN_KIT_VERSIONS.map((v) => v.version),
+                select: Array.from(document.querySelector('#ver-a').options).map((o) => o.value),
+            })""")
+            browser.close()
+        self.assertNotIn('No versions yet', state['title'])
+        self.assertEqual(state['order'], ['9.8', '9.9'], 'versions must be oldest first')
+        self.assertEqual(state['select'], ['9.8', '9.9'])
 
     def test_mock_capture_from_the_iframe(self):
         self.assertEqual(self.run_snapshot('mock', 'po-list', version='9.8'), 0, 'snapshot failed')
