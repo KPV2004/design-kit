@@ -271,3 +271,7 @@ body.dev-mobile  .frame-desktop, body.dev-mobile  .frame-tablet { display: none;
   body.sheet-open .rv-panel { display: flex; }
   .rv-panel-head::before { content: ""; grid-column: 1 / -1; width: 40px; height: 4px; border-radius: 99px; background: #cbd5e1; margin: 0 auto; }
 }
+
+/* Engine marks are inserted into project markup: a parent's space-y-* / gap utilities must not move them. */
+.c-outline { margin:0 !important; }
+.c-dot { margin:-5px 0 0 -5px !important; }
