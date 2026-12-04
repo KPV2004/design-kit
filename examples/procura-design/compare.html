@@ -425,6 +425,10 @@
 
   function hideEmpty() {
     $("empty").hidden = true;
+    // Clear the default copy so a hidden empty state never reads as an error
+    // in a screen reader or a test that looks at the text.
+    $("empty-title").textContent = "";
+    $("empty-text").textContent = "";
     $("compare").hidden = false;
     $("changes").hidden = false;
   }

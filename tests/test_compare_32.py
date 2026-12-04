@@ -168,6 +168,11 @@ class CompareBrowserTest(unittest.TestCase):
     def evaluate(self, expression):
         return self.page.evaluate(expression)
 
+    def test_rendered_page_clears_the_default_empty_copy(self):
+        self.open_page()
+        self.assertTrue(self.evaluate("document.getElementById('empty').hidden"))
+        self.assertNotIn("No versions yet", self.evaluate("document.getElementById('empty-title').textContent"))
+
     # ------------------------------------------------------------- controls
     def test_defaults_and_screens(self):
         page = self.open_page()
