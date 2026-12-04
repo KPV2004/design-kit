@@ -457,16 +457,17 @@
       }
       if (ids[0]) cardFor(ids[0])?.scrollIntoView({ block: 'center' });
     }
-    /** The outline sits 5px outside the component so it never covers its content. */
+    /** The outline sits exactly on the component box. Coordinates are px inside the frame's padding box
+     *  (an absolute child is placed from there, inside the 10px bezel), divided by the stage zoom. */
     function outlineRect(el, frame) {
       const fr = frame.getBoundingClientRect(), r = el.getBoundingClientRect();
-      if (!fr.width || !fr.height || !r.width || !r.height) return null;
-      const pad = 5;
+      if (!fr.width || !fr.height || !r.width || !r.height || !frame.offsetWidth) return null;
+      const k = fr.width / frame.offsetWidth;
       return {
-        x: +(((r.left - fr.left - pad) / fr.width) * 100).toFixed(2),
-        y: +(((r.top - fr.top - pad) / fr.height) * 100).toFixed(2),
-        w: +(((r.width + pad * 2) / fr.width) * 100).toFixed(2),
-        h: +(((r.height + pad * 2) / fr.height) * 100).toFixed(2),
+        x: +((r.left - fr.left) / k - frame.clientLeft + frame.scrollLeft).toFixed(2),
+        y: +((r.top - fr.top) / k - frame.clientTop + frame.scrollTop).toFixed(2),
+        w: +(r.width / k).toFixed(2),
+        h: +(r.height / k).toFixed(2),
       };
     }
 
@@ -569,6 +570,17 @@
       });
       if (current) renderMarks();
     }
+    // Outlines are measured from the live layout, so redraw them once fonts and images settle and
+    // whenever a frame's content changes size; otherwise the first draw can be off by a few rows.
+    let marksRaf = 0;
+    const scheduleMarks = () => { if (marksRaf) return; marksRaf = requestAnimationFrame(() => { marksRaf = 0; if (current) renderMarks(); }); };
+    if (document.fonts?.ready) document.fonts.ready.then(scheduleMarks);
+    window.addEventListener('load', scheduleMarks);
+    window.addEventListener('resize', scheduleMarks);
+    const marksRO = new ResizeObserver(scheduleMarks);
+    new MutationObserver(() => document.querySelectorAll('#sg-inner .frame-desktop, #sg-inner .frame-tablet, #sg-inner .frame-mobile')
+      .forEach(f => { if (!f.dataset.ro) { f.dataset.ro = '1'; marksRO.observe(f); [...f.children].forEach(ch => marksRO.observe(ch)); } }))
+      .observe(document.body, { childList: true, subtree: true });
     // Hidden (filtered) frames stay in the DOM, so frameIndex values remain stable
     const framesInStage = () => [...document.querySelectorAll('#sg-inner ' + FRAMES.split(',').join(', #sg-inner '))];
     /** One dashed outline per component (all its comments share it); no numbers on the canvas. */
@@ -610,7 +622,7 @@
           (g.ids.some(id => hoverIds.has(id)) ? ' hot' : '');
         o.dataset.ids = g.ids.join(',');
         o.setAttribute('tabindex', '0');
-        o.style.left = rect.x + '%'; o.style.top = rect.y + '%'; o.style.width = rect.w + '%'; o.style.height = rect.h + '%';
+        o.style.left = rect.x + 'px'; o.style.top = rect.y + 'px'; o.style.width = rect.w + 'px'; o.style.height = rect.h + 'px';
         const comp = comments.find(x => x.id === g.ids[0])?.component;
         o.title = `Comment${g.ids.length > 1 ? 's' : ''} ${nums}${comp ? ' on ' + componentChip(comp) : ''}`;
         o.setAttribute('aria-label', o.title);

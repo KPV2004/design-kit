@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Comment outlines sit exactly on the component box: no 5px padding, no glow ring on the selected outline, and hover or pick highlights drawn on the component edge. Outlines are placed in px inside the frame (the device bezel and padding no longer shift them) and redrawn once fonts load and whenever frame content changes size, so the first draw fits too.
 
 ### Added
 - **Dashed component outlines (review UI):** a comment now draws a dashed outline 5px around its component instead of a numbered pin; one outline covers every comment on that component, and the numbers stay in the panel cards. Clicking an outline selects all its cards; hover/selection thickens it and adds a halo; open/done/selected use the review mock colours (light #08717d / #647578, dark #34c5d5 / #9eacae), and an outline is tabbable with Esc clearing the selection. Legacy coordinate-only comments are small dots, labelled "No component · old pin position". A component that cannot be found has no outline; its card keeps the warning.

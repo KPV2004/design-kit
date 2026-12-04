@@ -497,7 +497,8 @@
       groups.forEach(g => {
         const sr = screen.getBoundingClientRect(), r = g.el.getBoundingClientRect();
         if (!sr.width || !sr.height || !r.width || !r.height) return;
-        const pad = 5;
+        // px inside the screen's padding box, divided by any zoom, so the outline fits the component exactly
+        const k = sr.width / (screen.offsetWidth || sr.width);
         const o = document.createElement('button');
         o.type = 'button';
         const ids = g.pins.map(p => p.id);
@@ -506,10 +507,10 @@
           (ids.some(id => hoverIds.has(id)) ? ' hot' : '');
         o.dataset.ids = ids.join(',');
         o.setAttribute('tabindex', '0');
-        o.style.left = ((r.left - sr.left - pad) / sr.width * 100) + '%';
-        o.style.top = ((r.top - sr.top - pad) / sr.height * 100) + '%';
-        o.style.width = ((r.width + pad * 2) / sr.width * 100) + '%';
-        o.style.height = ((r.height + pad * 2) / sr.height * 100) + '%';
+        o.style.left = ((r.left - sr.left) / k - screen.clientLeft + screen.scrollLeft) + 'px';
+        o.style.top = ((r.top - sr.top) / k - screen.clientTop + screen.scrollTop) + 'px';
+        o.style.width = (r.width / k) + 'px';
+        o.style.height = (r.height / k) + 'px';
         const nums = g.pins.map(p => p.n).join(', ');
         o.title = `Comment${ids.length > 1 ? 's' : ''} ${nums}${g.pins[0].component ? ' on ' + chip(g.pins[0].component) : ''}`;
         o.setAttribute('aria-label', o.title);
@@ -573,6 +574,9 @@
     const _showScreen = window.showScreen;
     window.showScreen = function (id) { _showScreen(id); clearPick(); requestAnimationFrame(renderPins); };
     window.addEventListener('resize', () => renderPins());
+    // Redraw once fonts and images settle so the first outlines are measured on the final layout.
+    if (document.fonts?.ready) document.fonts.ready.then(() => requestAnimationFrame(renderPins));
+    window.addEventListener('load', () => requestAnimationFrame(renderPins));
     // A component can become hidden without any click (a state variant, a style edit): re-evaluate
     // pins after class/style changes so the shell's missing counter follows the page.
     let pinRaf = 0;
