@@ -1,0 +1,485 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Compare design versions — design-kit</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #ffffff;
+    --surface: #f8fafc;
+    --text: #0f172a;
+    --muted: #475569;
+    --border: #cbd5e1;
+    --focus: #2563eb;
+    --added: #1a7f37;
+    --removed: #b42318;
+    --changed: #8a5a00;
+    --added-bg: rgba(26, 127, 55, .18);
+    --removed-bg: rgba(180, 35, 24, .18);
+    --changed-bg: rgba(138, 90, 0, .20);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0b1220;
+      --surface: #111c2e;
+      --text: #e2e8f0;
+      --muted: #a8b6c8;
+      --border: #334155;
+      --focus: #93c5fd;
+      --added: #7ee2a8;
+      --removed: #ffb4ab;
+      --changed: #ffd489;
+      --added-bg: rgba(126, 226, 168, .22);
+      --removed-bg: rgba(255, 180, 171, .22);
+      --changed-bg: rgba(255, 212, 137, .24);
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, sans-serif; }
+  header { padding: 16px; border-bottom: 1px solid var(--border); background: var(--surface); }
+  h1 { margin: 0 0 12px; font-size: 18px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: end; }
+  label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+  select, input[type="range"] { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; min-width: 0; }
+  select:focus-visible, input:focus-visible, button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  #status { margin: 10px 0 0; color: var(--muted); font-size: 14px; }
+  main { padding: 16px; }
+  .empty { border: 1px dashed var(--border); border-radius: 8px; padding: 16px; background: var(--surface); max-width: 720px; }
+  .empty h2 { margin: 0 0 8px; font-size: 16px; }
+  .empty code { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; }
+  .panes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  @media (min-width: 900px) { .panes.side { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+  figure { margin: 0; min-width: 0; }
+  figcaption { font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+  .shot { position: relative; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface); }
+  .shot img { display: block; width: 100%; height: auto; }
+  .boxes { position: absolute; inset: 0; pointer-events: none; }
+  .box { position: absolute; border: 2px solid transparent; border-radius: 3px; }
+  .box[data-status="added"] { border-color: var(--added); background: var(--added-bg); }
+  .box[data-status="removed"] { border-color: var(--removed); background: var(--removed-bg); }
+  .box[data-status="moved"], .box[data-status="resized"], .box[data-status="changed"] { border-color: var(--changed); background: var(--changed-bg); }
+  .slider-stage { position: relative; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface); }
+  .slider-stage img { display: block; width: 100%; height: auto; }
+  .slider-stage .overlay { position: absolute; inset: 0; }
+  .slider-stage .overlay img { position: absolute; inset: 0; }
+  #slider-controls { display: grid; gap: 6px; margin-top: 8px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 8px 18px; list-style: none; padding: 0; margin: 16px 0 0; font-size: 14px; }
+  .legend li { display: flex; align-items: center; gap: 6px; }
+  .legend .swatch { width: 14px; height: 14px; border-radius: 3px; border: 2px solid var(--border); }
+  .legend .swatch.added { border-color: var(--added); background: var(--added-bg); }
+  .legend .swatch.removed { border-color: var(--removed); background: var(--removed-bg); }
+  .legend .swatch.changed { border-color: var(--changed); background: var(--changed-bg); }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Compare design versions</h1>
+  <div class="controls">
+    <label>Version A <select id="ver-a"></select></label>
+    <label>Version B <select id="ver-b"></select></label>
+    <label>Page <select id="page">
+      <option value="wireframes">Wireframes</option>
+      <option value="mock">Mock</option>
+    </select></label>
+    <label>Screen <select id="screen"></select></label>
+    <label>Device <select id="device">
+      <option value="desktop">Desktop</option>
+      <option value="mobile">Mobile</option>
+    </select></label>
+    <label>View <select id="mode">
+      <option value="side">Side by side</option>
+      <option value="slider">Slider</option>
+    </select></label>
+  </div>
+  <p id="status" role="status" aria-live="polite">Loading versions…</p>
+</header>
+<main>
+  <section id="empty" class="empty" hidden>
+    <h2 id="empty-title">No versions yet</h2>
+    <p id="empty-text"></p>
+  </section>
+
+  <section id="compare" hidden>
+    <div class="panes side" id="panes">
+      <figure id="pane-a">
+        <figcaption id="cap-a">A</figcaption>
+        <div class="shot"><img id="img-a" alt=""><div class="boxes" id="boxes-a"></div></div>
+      </figure>
+      <figure id="pane-b">
+        <figcaption id="cap-b">B</figcaption>
+        <div class="shot"><img id="img-b" alt=""><div class="boxes" id="boxes-b"></div></div>
+      </figure>
+    </div>
+
+    <div id="slider-view" hidden>
+      <div class="slider-stage" id="slider-stage">
+        <img id="s-img-a" alt="">
+        <div class="overlay" id="s-overlay">
+          <img id="s-img-b" alt="">
+          <div class="boxes" id="s-boxes"></div>
+        </div>
+      </div>
+      <div id="slider-controls">
+        <label for="slider">Split position</label>
+        <input id="slider" type="range" min="0" max="100" value="50" step="1" aria-describedby="slider-hint">
+        <span id="slider-hint" class="sr-only">Use the arrow keys to move the split.</span>
+      </div>
+    </div>
+
+    <ul class="legend" aria-label="Change legend">
+      <li><span class="swatch added" aria-hidden="true"></span><span id="count-added">Added 0</span></li>
+      <li><span class="swatch removed" aria-hidden="true"></span><span id="count-removed">Removed 0</span></li>
+      <li><span class="swatch changed" aria-hidden="true"></span><span id="count-changed">Moved, resized or changed 0</span></li>
+    </ul>
+  </section>
+</main>
+
+<script src="versions/index.js"></script>
+<script>
+"use strict";
+(function () {
+  const MOVE_PX = 8;
+  const SIZE_PX = 4;
+  const STATUS_ORDER = ["added", "removed", "moved", "resized", "changed", "unchanged"];
+
+  // ---------------------------------------------------------------- data --
+  function versionList() {
+    const raw = window.DESIGN_KIT_VERSIONS;
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .map((item) => (typeof item === "string" ? { version: item } : item))
+      .filter((item) => item && typeof item.version === "string" && item.version);
+  }
+
+  const boxCache = new Map();
+  function loadBoxes(version) {
+    if (boxCache.has(version)) return boxCache.get(version);
+    const promise = new Promise((resolve) => {
+      const script = document.createElement("script");
+      script.src = "versions/" + encodeURIComponent(version) + "/boxes.js";
+      script.onload = () => {
+        const data = window.DESIGN_KIT_BOXES;
+        if (!data) return resolve(null);
+        if (data.version === version) return resolve(data);
+        if (data[version]) return resolve(data[version]);
+        resolve(data);
+      };
+      script.onerror = () => resolve(null);
+      document.head.appendChild(script);
+    });
+    boxCache.set(version, promise);
+    return promise;
+  }
+
+  function screensOf(indexVersion, boxes, page) {
+    const listed = (indexVersion && indexVersion.pages && indexVersion.pages[page]) || null;
+    if (Array.isArray(listed)) return listed.slice();
+    const pages = (boxes && boxes.pages) || {};
+    const names = new Set();
+    for (const page of Object.keys(pages)) {
+      for (const screen of Object.keys(pages[page] || {})) names.add(screen);
+    }
+    return [...names].sort();
+  }
+
+  function frameAt(boxes, page, screen, device) {
+    const value = boxes && boxes.pages && boxes.pages[page] && boxes.pages[page][screen] && boxes.pages[page][screen][device];
+    if (!value || !value.frame) return null;
+    return { frame: value.frame, boxes: Array.isArray(value.boxes) ? value.boxes : [] };
+  }
+
+  // ------------------------------------------------------------- pairing --
+  function identityKey(box, step) {
+    const c = (box && box.component) || {};
+    if (step === "id") return c.id || null;
+    if (step === "data") {
+      const entries = Object.entries(c.data || {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+      return entries.length ? JSON.stringify(entries) : null;
+    }
+    if (step === "classesLabel") {
+      const classes = (c.classes || []).slice().sort().join(" ");
+      return classes || c.label ? classes + "|" + (c.label || "") : null;
+    }
+    if (step === "selector") return c.selector || null;
+    return null;
+  }
+
+  function uniquePairs(aList, bList, step) {
+    const aBy = new Map();
+    const bBy = new Map();
+    for (const box of aList) {
+      const key = identityKey(box, step);
+      if (key == null) continue;
+      aBy.set(key, (aBy.get(key) || []).concat([box]));
+    }
+    for (const box of bList) {
+      const key = identityKey(box, step);
+      if (key == null) continue;
+      bBy.set(key, (bBy.get(key) || []).concat([box]));
+    }
+    const pairs = [];
+    const usedA = new Set();
+    const usedB = new Set();
+    for (const [key, listA] of aBy) {
+      const listB = bBy.get(key);
+      // Two candidates on either side is ambiguous: do not guess.
+      if (listA.length !== 1 || !listB || listB.length !== 1) continue;
+      if (usedA.has(listA[0]) || usedB.has(listB[0])) continue;
+      usedA.add(listA[0]);
+      usedB.add(listB[0]);
+      pairs.push([listA[0], listB[0]]);
+    }
+    return pairs;
+  }
+
+  function rectOf(box) {
+    return (box && box.rect) || { x: 0, y: 0, w: 0, h: 0 };
+  }
+
+  function closeEnough(boxA, boxB) {
+    const a = rectOf(boxA);
+    const b = rectOf(boxB);
+    const ca = (boxA.component && boxA.component.classes) || [];
+    const cb = (boxB.component && boxB.component.classes) || [];
+    if ((boxA.component && boxA.component.tag) !== (boxB.component && boxB.component.tag)) return false;
+    if (ca.slice().sort().join(" ") !== cb.slice().sort().join(" ")) return false;
+    return Math.abs(a.x - b.x) <= MOVE_PX && Math.abs(a.y - b.y) <= MOVE_PX &&
+      Math.abs(a.w - b.w) <= SIZE_PX && Math.abs(a.h - b.h) <= SIZE_PX;
+  }
+
+  function geometryPairs(aList, bList) {
+    const pairs = [];
+    const usedA = new Set();
+    const usedB = new Set();
+    for (const boxA of aList) {
+      const candidates = bList.filter((boxB) => !usedB.has(boxB) && closeEnough(boxA, boxB));
+      if (candidates.length !== 1) continue;
+      const boxB = candidates[0];
+      if (aList.filter((other) => !usedA.has(other) && closeEnough(other, boxB)).length !== 1) continue;
+      usedA.add(boxA);
+      usedB.add(boxB);
+      pairs.push([boxA, boxB]);
+    }
+    return pairs;
+  }
+
+  function pairBoxes(aBoxes, bBoxes) {
+    let restA = aBoxes.slice();
+    let restB = bBoxes.slice();
+    const pairs = [];
+    for (const step of ["id", "data", "classesLabel", "selector"]) {
+      const found = uniquePairs(restA, restB, step);
+      for (const [boxA, boxB] of found) {
+        pairs.push({ a: boxA, b: boxB });
+        restA = restA.filter((box) => box !== boxA);
+        restB = restB.filter((box) => box !== boxB);
+      }
+    }
+    for (const [boxA, boxB] of geometryPairs(restA, restB)) {
+      pairs.push({ a: boxA, b: boxB });
+      restA = restA.filter((box) => box !== boxA);
+      restB = restB.filter((box) => box !== boxB);
+    }
+    for (const box of restA) pairs.push({ a: box });
+    for (const box of restB) pairs.push({ b: box });
+    return pairs;
+  }
+
+  function componentIdentity(box) {
+    const c = (box && box.component) || {};
+    return JSON.stringify([c.id || null, c.classes || [], c.data || {}, c.label || "", c.selector || ""]);
+  }
+
+  function classifyPair(pair) {
+    if (pair.a && !pair.b) return "removed";
+    if (!pair.a && pair.b) return "added";
+    const a = rectOf(pair.a);
+    const b = rectOf(pair.b);
+    if (Math.abs(a.x - b.x) > MOVE_PX || Math.abs(a.y - b.y) > MOVE_PX) return "moved";
+    if (Math.abs(a.w - b.w) > SIZE_PX || Math.abs(a.h - b.h) > SIZE_PX) return "resized";
+    if (componentIdentity(pair.a) !== componentIdentity(pair.b)) return "changed";
+    return "unchanged";
+  }
+
+  function diffBoxes(aBoxes, bBoxes) {
+    return pairBoxes(aBoxes || [], bBoxes || []).map((pair) => ({ ...pair, status: classifyPair(pair) }));
+  }
+
+  function countByStatus(entries) {
+    const counts = {};
+    for (const entry of entries) counts[entry.status] = (counts[entry.status] || 0) + 1;
+    return counts;
+  }
+
+  // ------------------------------------------------------------------ UI --
+  const $ = (id) => document.getElementById(id);
+  const state = { a: null, b: null, page: "wireframes", screen: "", device: "desktop", mode: "side" };
+
+  function showEmpty(title, text) {
+    $("compare").hidden = true;
+    $("empty").hidden = false;
+    $("empty-title").textContent = title;
+    $("empty-text").textContent = text;
+    $("status").textContent = title;
+  }
+
+  function fillSelect(select, values, preferred) {
+    select.textContent = "";
+    for (const value of values) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = value;
+      select.appendChild(option);
+    }
+    if (preferred && values.includes(preferred)) select.value = preferred;
+  }
+
+  function boxesOf(version, boxes) {
+    return frameAt(boxes, state.page, state.screen, state.device);
+  }
+
+  function makeBox(box, frame, status, label) {
+    const div = document.createElement("div");
+    div.className = "box";
+    div.dataset.status = status;
+    const r = rectOf(box);
+    div.style.left = (r.x / frame.w) * 100 + "%";
+    div.style.top = (r.y / frame.h) * 100 + "%";
+    div.style.width = (r.w / frame.w) * 100 + "%";
+    div.style.height = (r.h / frame.h) * 100 + "%";
+    div.title = label + ": " + ((box.component && (box.component.label || box.component.selector)) || "component");
+    return div;
+  }
+
+  function renderBoxes(container, entries, side, frame) {
+    container.textContent = "";
+    for (const entry of entries) {
+      const box = entry[side];
+      if (!box) continue;
+      container.appendChild(makeBox(box, frame, entry.status, side === "a" ? "A" : "B"));
+    }
+  }
+
+  function assetPath(version, page, screen, device) {
+    return "versions/" + encodeURIComponent(version) + "/" + page + "/" + screen + "-" + device + ".png";
+  }
+
+  async function render() {
+    const versions = versionList();
+    if (!versions.length) {
+      showEmpty("No versions yet", "Run python3 _tools/snapshot.py to capture versions, then reload this page.");
+      return;
+    }
+    if (versions.length < 2) {
+      showEmpty("One version only", "Compare needs two captures. Run python3 _tools/snapshot.py again after a change.");
+      return;
+    }
+    const [boxesA, boxesB] = await Promise.all([loadBoxes(state.a), loadBoxes(state.b)]);
+    if (!boxesA || !boxesB) {
+      showEmpty("No boxes.json", "Run python3 _tools/snapshot.py for " + (boxesA ? state.b : state.a) + " and reload.");
+      return;
+    }
+    $("empty").hidden = true;
+    $("compare").hidden = false;
+    $("panes").className = "panes " + (state.mode === "side" ? "side" : "");
+    $("pane-a").hidden = state.mode !== "side";
+    $("pane-b").hidden = state.mode !== "side";
+    $("slider-view").hidden = state.mode !== "slider";
+
+    const a = boxesOf(state.a, boxesA);
+    const b = boxesOf(state.b, boxesB);
+    if (!a || !b) {
+      showEmpty("No boxes for this screen", "Run python3 _tools/snapshot.py after adding " + state.page + "/" + state.screen + " and reload.");
+      return;
+    }
+    const entries = diffBoxes(a.boxes, b.boxes);
+    const counts = countByStatus(entries);
+    $("count-added").textContent = "Added " + (counts.added || 0);
+    $("count-removed").textContent = "Removed " + (counts.removed || 0);
+    $("count-changed").textContent = "Moved, resized or changed " +
+      ((counts.moved || 0) + (counts.resized || 0) + (counts.changed || 0));
+
+    const srcA = assetPath(state.a, state.page, state.screen, state.device);
+    const srcB = assetPath(state.b, state.page, state.screen, state.device);
+    $("cap-a").textContent = "A · " + state.a + " · " + state.page + "/" + state.screen + " (" + state.device + ")";
+    $("cap-b").textContent = "B · " + state.b + " · " + state.page + "/" + state.screen + " (" + state.device + ")";
+    $("img-a").src = srcA;
+    $("img-b").src = srcB;
+    $("img-a").alt = "Version " + state.a + " " + state.screen + " " + state.device;
+    $("img-b").alt = "Version " + state.b + " " + state.screen + " " + state.device;
+    $("s-img-a").src = srcA;
+    $("s-img-b").src = srcB;
+    $("s-img-a").alt = $("img-a").alt;
+    $("s-img-b").alt = $("img-b").alt;
+    renderBoxes($("boxes-a"), entries, "a", a.frame);
+    renderBoxes($("boxes-b"), entries, "b", b.frame);
+    renderBoxes($("s-boxes"), entries, "b", b.frame);
+    applySlider();
+    $("status").textContent = entries.length + " components compared between " + state.a + " and " + state.b;
+    window.DK.lastEntries = entries;
+  }
+
+  function applySlider() {
+    const value = Number($("slider").value || 50);
+    $("s-overlay").style.clipPath = "polygon(0 0, " + value + "% 0, " + value + "% 100%, 0 100%)";
+  }
+
+  async function refreshScreens() {
+    const versions = versionList();
+    const [boxesA] = await Promise.all([loadBoxes(state.a || (versions[0] && versions[0].version))]);
+    const list = screensOf(versions.find((v) => v.version === state.a), boxesA, state.page);
+    fillSelect($("screen"), list, state.screen);
+    state.screen = $("screen").value;
+  }
+
+  async function init() {
+    const versions = versionList();
+    const names = versions.map((v) => v.version);
+    fillSelect($("ver-a"), names, names[0]);
+    fillSelect($("ver-b"), names, names[1] || names[0]);
+    state.a = $("ver-a").value;
+    state.b = $("ver-b").value;
+    if (!names.length) {
+      showEmpty("No versions yet", "Run python3 _tools/snapshot.py to capture versions, then reload this page.");
+      return;
+    }
+    await refreshScreens();
+    if (!state.screen) {
+      showEmpty("No screens captured", "Run python3 _tools/snapshot.py, then reload this page.");
+      return;
+    }
+    await render();
+  }
+
+  for (const id of ["ver-a", "ver-b", "page", "screen", "device", "mode"]) {
+    $(id).addEventListener("change", async () => {
+      state.a = $("ver-a").value;
+      state.b = $("ver-b").value;
+      const pageChanged = state.page !== $("page").value;
+      state.page = $("page").value;
+      state.device = $("device").value;
+      state.mode = $("mode").value;
+      if (pageChanged || id === "ver-a") await refreshScreens();
+      state.screen = $("screen").value;
+      await render();
+    });
+  }
+  $("slider").addEventListener("input", applySlider);
+
+  window.DK = {
+    MOVE_PX, SIZE_PX,
+    versionList, loadBoxes, screensOf, frameAt,
+    pairBoxes, classifyPair, diffBoxes, countByStatus,
+    assetPath,
+    state,
+    render,
+  };
+  init();
+})();
+</script>
+</body>
+</html>
