@@ -1506,8 +1506,8 @@ def boxes_checks(folder):
             err(f'{where}: version must be 1, found {doc.get("version")!r}')
         if doc.get('designVersion') != path.parent.name:
             err(f'{where}: designVersion {doc.get("designVersion")!r} does not match the folder {path.parent.name!r}')
-        if not is_iso(doc.get('generatedAt')):
-            err(f'{where}: generatedAt must be ISO 8601')
+        if doc.get('generatedAt') is not None and not is_iso(doc.get('generatedAt')):
+            err(f'{where}: generatedAt must be ISO 8601 when present')
         pages = doc.get('pages')
         if not isinstance(pages, dict):
             err(f'{where}: pages must be an object')

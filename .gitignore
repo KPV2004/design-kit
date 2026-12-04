@@ -9,3 +9,6 @@ test-output/
 **/feedback/*.json
 **/feedback/*.tmp
 **/feedback/.*.lock
+
+# design-kit 3.2 — version snapshots are build output (versions/<ver>/ PNGs + boxes.json)
+**/versions/
