@@ -1290,6 +1290,8 @@ def feedback_checks(folder):
     if not directory.is_dir():
         return
     now = datetime.now(timezone.utc)
+    for backup in sorted(directory.glob('*.bad-*')):
+        warn(f'{_rel(backup, folder)}: backup of a damaged feedback file — it may still hold recoverable comments; inspect it before deleting')
     for path in sorted(directory.glob('*.json')):
         where = _rel(path, folder)
         try:

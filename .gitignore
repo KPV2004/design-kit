@@ -12,3 +12,4 @@ test-output/
 
 # design-kit 3.2 — version snapshots are build output (versions/<ver>/ PNGs + boxes.json)
 **/versions/
+**/feedback/*.bad-*

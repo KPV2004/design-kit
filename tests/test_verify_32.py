@@ -106,6 +106,16 @@ class Feedback(unittest.TestCase):
         errs, _ = self.check(feedback_doc(revision=-1))
         self.assertTrue(has(errs, 'revision'))
 
+    def test_damaged_backup_warns_not_errors(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            (folder / 'feedback').mkdir()
+            (folder / 'feedback' / 'wireframes.json').write_text(json.dumps(feedback_doc()), encoding='utf-8')
+            (folder / 'feedback' / 'mock.json.bad-20261204T100000').write_text('{broken', encoding='utf-8')
+            errs, warns = run(verify.feedback_checks, folder)
+            self.assertEqual(errs, [])
+            self.assertTrue(has(warns, 'backup of a damaged feedback file'))
+
     def test_invalid_json(self):
         errs, _ = self.check(None, raw='{not json')
         self.assertTrue(has(errs, 'not valid UTF-8 JSON'))
