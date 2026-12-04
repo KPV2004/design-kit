@@ -217,7 +217,7 @@ skill จะทำงานเองเมื่อขอให้ช่วย�
 ├── wireframes.html    ทุกหน้าแบบ low-fi — เปิดในเบราว์เซอร์
 ├── mock.html          mock แบบ hi-fi ที่คลิกได้ พร้อมเลือก theme — เปิดในเบราว์เซอร์
 ├── _engine/           โค้ดตัวแสดงผลที่ใช้ร่วมกัน (toolbar, zoom, ความเห็น, กรอบอุปกรณ์)
-├── _tools/            verify.py · sync_diagrams.py · export_tokens.py
+├── _tools/            verify.py · sync_diagrams.py · export_tokens.py · serve.py · snapshot.py · export_react.py
 ├── tokens/            tokens.css (รวม dark) · tailwind.config.js · tokens.json (รวม platform mapping เช่นค่าคงที่ Flutter)
 └── feedback/          ความเห็นที่ส่งออกจาก wireframe
 ```
@@ -263,6 +263,41 @@ skill จะทำงานเองเมื่อขอให้ช่วย�
 
 Claude จะหา component จาก id, `data-*` หรือ class กับชื่อ แก้ทุกไฟล์ที่เกี่ยวข้อง ตอบคำถาม และรายงานผลเป็นรายข้อ ถ้า component ถูกเปลี่ยนชื่อหรือลบไปแล้ว ความเห็นจะยังอยู่และขึ้นว่า *Can't find this component* ไม่หายไปเงียบๆ ความเห็นจากเวอร์ชันเก่าที่ปักหมุดตามตำแหน่งยังโหลดได้ และแสดงเป็นจุดเล็กๆ ความเห็นถูกเก็บไว้ในเบราว์เซอร์แยกตามไฟล์ ควรส่งออกก่อนย้ายหรือเปลี่ยนชื่อโฟลเดอร์
 
+## ทำงานร่วมกัน เปรียบเทียบ และส่งต่อ
+
+เครื่องมือเสริม 3 ตัวทำงานบนโปรเจกต์โฟลเดอร์เดียวกัน ใช้ Python standard library · Playwright เป็นทางเลือกและใช้เฉพาะ snapshot · ทั้งสามตัวถูกคัดลอกลง `_tools/` ของทุกโปรเจกต์เมื่ออัปเดต
+
+### รีวิวร่วมกัน (3.2)
+
+ปกติความเห็นเก็บในเบราว์เซอร์เครื่องเดียว ถ้าอยากให้หลายคนเห็น ให้เสิร์ฟโฟลเดอร์:
+
+```bash
+python3 _tools/serve.py            # http://127.0.0.1:8932
+python3 _tools/serve.py --port 8940 --root .
+```
+
+เปิด `wireframes.html` หรือ `mock.html` **จากที่อยู่นั้น** (ไม่ใช่ `file://`) ป้ายโหมดจะขึ้น `Shared · feedback/mock.json` ความเห็นถูกบันทึกลง `feedback/<page>.json` และหน้าอื่นที่เปิดจาก server เดียวกันเห็นตามกัน · server ผูก `127.0.0.1` เท่านั้นและไม่มีระบบล็อกอิน · ถ้าเปิดผ่าน `file://` ไม่มี server หรืออยู่บน claude.ai จะถอยไปโหมด 3.1 (`This browser only`) โดยไม่ทำความเห็นในเครื่องหาย และใช้ **Import browser comments** เพื่อย้ายเข้ามาไฟล์ shared ได้ · การบันทึกมี revision: ถ้าแท็บอื่นบันทึกก่อน หน้าจะ merge แล้วลองใหม่ และการเขียนทับด้วยข้อมูลเก่าจะได้ 409 · ไฟล์ที่อ่านไม่ได้จะถูกคัดลอกเป็น `<page>.json.bad-<timestamp>` ก่อนอนุญาตให้บันทึกทับ
+
+### เปรียบเทียบเวอร์ชัน (3.2)
+
+เก็บภาพทุกหน้าจอต่อเวอร์ชัน (ต้องมี Playwright ครั้งเดียว):
+
+```bash
+pip install playwright && playwright install chromium   # ครั้งเดียวต่อเครื่อง
+python3 _tools/snapshot.py                # อ่านเวอร์ชันจาก design.md เช่น 1.2
+python3 _tools/snapshot.py --version 1.3 --page mock --screen po-list
+```
+
+ได้ `versions/<ver>/wireframes|mock/<screen>-<device>.png` พร้อม `boxes.json` และไฟล์ `versions/index.js` + `<ver>/boxes.js` ที่หน้า compare ใช้ · เปิด `compare.html` จากโฟลเดอร์ได้เลย (ใช้บน `file://` ได้): เลือก A/B, page, screen, device แล้วดูแบบ side-by-side หรือ slider · กรอบสีบอก added, removed, moved (เกิน 8 px) และ resized (เกิน 4 px) และมี Changes list บอกชื่อ component · ถ้ายังไม่มีภาพ มีเวอร์ชันเดียว หรือ page ไม่มีภาพ จะบอกว่าต้องรันอะไรต่อ และยังเทียบภาพได้แม้ไม่มี boxes
+
+### ส่งออกเป็น React ตั้งต้น (3.2)
+
+```bash
+python3 _tools/export_react.py            # → export/react/
+```
+
+อ่าน `mock.html` และตาราง component mapping ใน design.md §5.1: แถวที่ class ตรงจะกลายเป็น component ของโปรเจกต์พร้อม import ตาม `Source`; แถวที่ระบุ TBD จะสร้าง component ให้โดยคง markup เดิมและใส่ TODO ให้ restyle · พร้อม `tokens/` จาก `export_tokens.py`, `manifest.json` และ README สำหรับ Vite/Next.js · ผลลัพธ์เป็น **โค้ดตั้งต้น ไม่ใช่โค้ด production**: ไม่มี data fetching, interaction ของ engine กลายเป็น `TODO(engine)`, `data-state` เป็น prop `state` โดยแสดงเฉพาะ state แรก และยังต้องตรวจ accessibility · CI ตรวจโครงสร้างด้วย Python จึงไม่ต้องใช้ Node
+
 ## โครงสร้าง repo
 
 ```
@@ -274,7 +309,7 @@ skills/design-kit/   ตัว skill (ส่วนที่ถูกติดต
   SKILL.md               ขั้นตอนการทำงานสำหรับ Claude
   references/            สี, icon, pattern ของ ERP/เว็บ/มือถือ, dev diagram, accessibility
   assets/project/        template โปรเจกต์ (ไฟล์เนื้อหา + _engine/)
-  scripts/               verify.py, sync_diagrams.py, export_tokens.py
+  scripts/               verify.py, sync_diagrams.py, export_tokens.py, serve.py, snapshot.py, export_react.py
 examples/procura-design/ โปรเจกต์ดีไซน์เต็มรูปแบบที่สร้างด้วย skill — ใช้เป็นชุดทดสอบและ live demo บนหน้า docs
 tests/                   unit test (สคริปต์) และ browser test (engine, contrast ทุก theme)
 tools/
