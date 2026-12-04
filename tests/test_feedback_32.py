@@ -196,31 +196,35 @@ class FeedbackServerTest(unittest.TestCase):
 
 
     # --- damaged files, protocol details, verify parity -------------------
-    def test_damaged_json_is_backed_up_before_it_can_be_overwritten(self):
+    def test_damaged_json_is_backed_up_once_before_it_can_be_overwritten(self):
         original = b'{"version": 2, "page": "mock", "revision": 9, "comments": ['
         (self.feedback / "mock.json").write_bytes(original)
-        status, headers, body = self.request("GET", "/_feedback/mock.json")
-        self.assertEqual(status, 200)
-        self.assertEqual(headers.get("x-feedback-exists"), "0")
-        backup = headers.get("x-feedback-backup")
-        self.assertTrue(backup and backup.startswith("mock.json.bad-"), backup)
-        self.assertEqual((self.feedback / backup).read_bytes(), original)
-        self.assertEqual(body["revision"], 0)
-        # A PUT with revision 0 may now replace the page; the bytes stay in the backup.
+        # GET reports the damage but never writes a backup.
+        for _ in range(2):
+            status, headers, body = self.request("GET", "/_feedback/mock.json")
+            self.assertEqual(status, 200)
+            self.assertEqual(headers.get("x-feedback-exists"), "0")
+            self.assertIsNone(headers.get("x-feedback-backup"))
+            self.assertEqual(body["revision"], 0)
+        self.assertEqual([p.name for p in self.feedback.glob("*.bad-*")], [])
+        # The PUT quarantines the bytes exactly once, then replaces the page.
         status, _, saved = self.put("mock", {"version": 2, "page": "mock", "revision": 0, "comments": []})
         self.assertEqual(status, 200, saved)
-        self.assertEqual((self.feedback / backup).read_bytes(), original)
-        self.assertTrue((self.feedback / "mock.json").exists())
+        backups = list(self.feedback.glob("mock.json.bad-*"))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(backups[0].read_bytes(), original)
 
-    def test_schema_invalid_file_is_quarantined(self):
+    def test_schema_invalid_file_is_quarantined_on_put(self):
         bad = {"version": 2, "page": "mock", "revision": 3, "comments": [{"id": "c-bad"}]}
         (self.feedback / "mock.json").write_text(json.dumps(bad), encoding="utf-8")
         status, headers, _ = self.request("GET", "/_feedback/mock.json")
         self.assertEqual(status, 200)
         self.assertEqual(headers.get("x-feedback-exists"), "0")
-        backup = headers.get("x-feedback-backup")
-        self.assertTrue(backup)
-        self.assertEqual(json.loads((self.feedback / backup).read_text(encoding="utf-8")), bad)
+        self.assertEqual(list(self.feedback.glob("*.bad-*")), [])
+        self.assertEqual(self.put("mock", {"version": 2, "page": "mock", "revision": 0, "comments": []})[0], 200)
+        backups = list(self.feedback.glob("mock.json.bad-*"))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(json.loads(backups[0].read_text(encoding="utf-8")), bad)
 
     def test_backup_failure_answers_500_and_keeps_the_file(self):
         target = self.feedback / "mock.json"
@@ -228,9 +232,9 @@ class FeedbackServerTest(unittest.TestCase):
         target.write_bytes(original)
         os.chmod(self.feedback, 0o500)
         try:
-            status, _, body = self.request("GET", "/_feedback/mock.json")
             if os.geteuid() == 0:  # root ignores the mode; nothing to prove
                 self.skipTest("running as root, cannot make the folder read-only")
+            status, _, body = self.put("mock", {"version": 2, "page": "mock", "revision": 0, "comments": []})
             self.assertEqual((status, body["error"]), (500, "damaged_file"))
             self.assertEqual(target.read_bytes(), original)
         finally:
@@ -254,6 +258,15 @@ class FeedbackServerTest(unittest.TestCase):
         self.assertEqual(body["version"], 2)
         self.assertEqual(body["revision"], 0)
         self.assertEqual(body["comments"], legacy)
+
+    def test_timestamps_need_the_exact_utc_millisecond_form(self):
+        for page, good in (("mock", "2026-12-04T10:00:00.000Z"), ("wireframes", "2026-12-04T23:59:59.999Z")):
+            body = comment(createdAt=good, updatedAt=good)
+            self.assertEqual(self.put(page, {"version": 2, "page": page, "revision": 0, "comments": [body]})[0], 200, good)
+        for bad in ("2026-12-04T10:00:00Z", "2026-12-04T10:00:00+07:00", "2026-12-04T10:00:00", "2026-12-04 10:00:00.000Z"):
+            body = comment(createdAt=bad, updatedAt=bad)
+            status, _, payload = self.put("mock", {"version": 2, "page": "mock", "revision": 0, "comments": [body]})
+            self.assertEqual((status, payload["error"]), (400, "invalid_schema"), bad)
 
     def test_validation_matches_the_schema(self):
         good = comment()
@@ -298,6 +311,22 @@ class FeedbackServerTest(unittest.TestCase):
             self.assertEqual((response.status, body["error"]), (400, "invalid_json"))
         finally:
             conn.close()
+
+    def test_put_outside_feedback_is_method_not_allowed(self):
+        status, headers, body = self.request("PUT", "/mock.html", {"x": 1}, {"Content-Type": "application/json"})
+        self.assertEqual((status, body["error"]), (405, "method_not_allowed"))
+        self.assertEqual(headers.get("allow"), "GET, HEAD, PUT")
+
+    def test_feedback_symlinked_outside_the_root_is_not_served(self):
+        outside = Path(tempfile.mkdtemp(prefix="dk-outside-"))
+        (outside / "mock.json").write_text("{}", encoding="utf-8")
+        self.feedback.rmdir()
+        os.symlink(outside, self.feedback)
+        for method in ("GET", "PUT"):
+            status, _, body = self.request(method, "/_feedback/mock.json",
+                                           {"version": 2, "page": "mock", "revision": 0, "comments": []} if method == "PUT" else None,
+                                           {"Content-Type": "application/json"} if method == "PUT" else None)
+            self.assertEqual((status, body["error"]), (404, "not_found"))
 
 
 if __name__ == "__main__":

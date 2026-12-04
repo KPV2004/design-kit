@@ -26,6 +26,7 @@ import re
 import sys
 import tempfile
 import threading
+from pathlib import Path
 from datetime import datetime, timezone
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -68,9 +69,13 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
+ISO_UTC_MS = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$")
+
+
 def is_iso(value: object) -> bool:
-    """ISO 8601 with a time zone (a trailing Z counts), as verify.py checks."""
-    if not isinstance(value, str) or not value:
+    """The exact UTC millisecond form the engine writes (verify.py has the
+    same rule): 2026-12-04T10:00:00.000Z, with no offset and no short form."""
+    if not isinstance(value, str) or not ISO_UTC_MS.match(value):
         return False
     try:
         datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -275,7 +280,11 @@ class FeedbackHandler(SimpleHTTPRequestHandler):
         self._get(page)
 
     def do_PUT(self) -> None:  # noqa: N802
-        page = self._page_from_path(unquote(urlparse(self.path).path))
+        path = unquote(urlparse(self.path).path)
+        if not path.startswith(FEEDBACK_PREFIX):
+            self._method_not_allowed()
+            return
+        page = self._page_from_path(path)
         if page is None:
             self._error(HTTPStatus.NOT_FOUND, "not_found", "No such feedback page.")
             return
@@ -330,7 +339,15 @@ class FeedbackHandler(SimpleHTTPRequestHandler):
             return None
         return target
 
-    def _read_current(self, page: str) -> tuple[dict | None, bool, str | None, str | None, bool]:
+    def _existing_backup(self, page: str) -> str | None:
+        target = self._feedback_path(page)
+        if target is None:
+            return None
+        pattern = os.path.basename(target) + ".bad-*"
+        names = sorted(os.path.basename(path) for path in Path(os.path.dirname(target)).glob(pattern))
+        return names[-1] if names else None
+
+    def _read_current(self, page: str, quarantine: bool) -> tuple[dict | None, bool, str | None, str | None, bool]:
         """Read one page.
 
         Returns (document, exists, backup_name, error, legacy). A damaged file
@@ -349,7 +366,7 @@ class FeedbackHandler(SimpleHTTPRequestHandler):
         except OSError:
             return None, False, None, "read_failed", False
         except (UnicodeDecodeError, ValueError):
-            return self._quarantine(page, target)
+            return self._damaged(page, target, quarantine)
         if isinstance(document, list):
             # Version 1 (a bare array) reads as a v2 envelope; the client
             # upgrades it and the next PUT stores version 2.
@@ -361,14 +378,29 @@ class FeedbackHandler(SimpleHTTPRequestHandler):
                 True,
             )
         if not isinstance(document, dict):
-            return self._quarantine(page, target)
+            return self._damaged(page, target, quarantine)
         try:
             validate_document(document, page)
         except SchemaError:
-            return self._quarantine(page, target)
+            return self._damaged(page, target, quarantine)
         return document, True, None, None, False
 
-    def _quarantine(self, page: str, target: str) -> tuple[dict | None, bool, str | None, str | None, bool]:
+    def _damaged(self, page: str, target: str, quarantine: bool) -> tuple[dict | None, bool, str | None, str | None, bool]:
+        """A GET reports an existing backup but never writes one; a PUT copies
+        the bytes once (or reuses a backup that already holds them)."""
+        existing = self._existing_backup(page)
+        if not quarantine:
+            return empty_document(page), False, existing, None, False
+        try:
+            current = open(target, "rb").read()
+        except OSError:
+            return None, False, None, "damaged_file", False
+        if existing:
+            try:
+                if open(os.path.join(os.path.dirname(target), existing), "rb").read() == current:
+                    return empty_document(page), False, existing, None, False
+            except OSError:
+                pass
         name = os.path.basename(target) + ".bad-" + stamp()
         backup = os.path.join(os.path.dirname(target), name)
         try:
@@ -379,7 +411,10 @@ class FeedbackHandler(SimpleHTTPRequestHandler):
         return empty_document(page), False, name, None, False
 
     def _get(self, page: str) -> None:
-        document, exists, backup, error, legacy = self._read_current(page)
+        if self._feedback_path(page) is None:
+            self._error(HTTPStatus.NOT_FOUND, "not_found", "No such feedback page.")
+            return
+        document, exists, backup, error, legacy = self._read_current(page, quarantine=False)
         if error:
             self._error(HTTPStatus.INTERNAL_SERVER_ERROR, error, "Could not read the feedback file.")
             return
@@ -451,7 +486,7 @@ class FeedbackHandler(SimpleHTTPRequestHandler):
             return
         lock = _lock_for(page)
         with lock:
-            current, _, _, read_error, _ = self._read_current(page)
+            current, _, _, read_error, _ = self._read_current(page, quarantine=True)
             if read_error:
                 self._error(HTTPStatus.INTERNAL_SERVER_ERROR, read_error, "Could not read the feedback file.")
                 return
