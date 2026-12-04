@@ -30,9 +30,15 @@ from verify import CONTRAST_JS  # noqa: E402
 
 
 def block_cdn(route):
-    """Serve an empty body for every external asset, with the type the page expects. Aborting some
-    of these left `document.readyState` at 'loading' in Chromium under load; an instant local
-    response is deterministic and the pages already guard a missing tailwind/mermaid/iconify."""
+    """Serve an empty body for the icon and diagram CDNs, with the type the page expects. Aborting
+    some of these left `document.readyState` at 'loading' in Chromium under load; an instant local
+    response is deterministic and the pages already guard a missing mermaid/iconify.
+    Tailwind is let through: the mocks are styled with it, so layout, Esc-to-close (`.hidden`) and
+    dark-theme contrast are only meaningful with it loaded. (Some Playwright versions never route a
+    file:// page's https requests, so blocking it also made local and CI runs test different pages.)"""
+    if route.request.url.startswith('https://cdn.tailwindcss.com/'):
+        route.continue_()
+        return
     rt = route.request.resource_type
     ct = {'script': 'application/javascript', 'stylesheet': 'text/css', 'document': 'text/html'}.get(rt, 'text/plain')
     route.fulfill(status=200, content_type=ct, body='')
