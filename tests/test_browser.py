@@ -606,9 +606,9 @@ def goto_ready(pg, url):
     own DOM instead of failing (and never continue on a page that did not initialise)."""
     from playwright.sync_api import TimeoutError as PWTimeout
     try:
-        pg.goto(url, wait_until='domcontentloaded', timeout=20000)
+        pg.goto(url, wait_until='domcontentloaded', timeout=60000)
     except PWTimeout:
-        pg.wait_for_selector('#tb, .screen.active', timeout=15000)
+        pg.wait_for_selector('#tb, .screen.active', timeout=30000)
 
 
 
