@@ -292,7 +292,7 @@
     const keyOf = () => current ? 'screen:' + current : currentDiagram != null ? 'diagram:' + diagrams[currentDiagram].title : null;
     let commentFilter = 'open';
     let draft = null, identityEdit = false, footTimer = 0;
-    let replyOpen = new Set(), replyError = new Map(), expandedReplies = new Set(), confirmDelete = new Set();
+    let replyOpen = new Set(), replyError = new Map(), replyDrafts = new Map(), expandedReplies = new Set(), confirmDelete = new Set();
     const listFor = key => comments.filter(c => c.key === key);
     const shownFor = list => list.filter(c => !c.deleted && (commentFilter === 'all' ? true : commentFilter === 'done' ? statusOf(c) === 'done' : statusOf(c) !== 'done'));
     const TYPES = ['Fix', 'Question', 'Add', 'Remove'];
@@ -514,7 +514,7 @@
       }
       draft = { key, type: 'Fix', text: '', ...extra, error: '' };
       refreshComments();
-      setTimeout(() => document.querySelector('[data-draft] textarea')?.focus(), 0);
+      setTimeout(() => (document.querySelector('[data-draft=name]') || document.querySelector('[data-draft] textarea'))?.focus(), 0);
     };
     function commentHTML(c, n) {
       const where = c.component
@@ -532,14 +532,14 @@
         ? `<label class="c-name"><span>Your name</span><input data-c="name" autocomplete="name" maxlength="60"><small>Shown on your comments. Leave empty for Reviewer.</small></label>` : '';
       const composer = replyOpen.has(c.id) ? `<div class="c-reply-box">
           ${nameField}
-          <textarea data-c="reply" rows="2" maxlength="4000" placeholder="Write a reply"></textarea>
+          <textarea data-c="reply" rows="2" maxlength="4000" placeholder="Write a reply">${esc(replyDrafts.get(c.id) || '')}</textarea>
           <p class="c-error" ${replyError.get(c.id) ? '' : 'hidden'}>${esc(replyError.get(c.id) || '')}</p>
           <div class="c-actions"><button type="button" class="c-btn c-btn-primary" data-c="reply-post">Post reply</button><button type="button" class="c-btn" data-c="reply-cancel">Cancel</button></div>
         </div>` : '';
       const del = confirmDelete.has(c.id)
         ? `<span class="c-confirm">Delete this comment?</span><button type="button" class="c-danger" data-c="del-yes">Delete</button><button type="button" data-c="del-no">Cancel</button>`
         : `<button type="button" class="c-danger" data-c="del">Delete</button>`;
-      return `<div class="c-item border rounded p-2 space-y-1 ${selectedIds.has(c.id) ? 'sel' : ''} ${missing ? 'lost' : ''} ${st === 'done' ? 'done' : ''}" data-cid="${c.id}" tabindex="0">
+      return `<div class="c-item border rounded p-2 space-y-1 ${selectedIds.has(c.id) ? 'sel' : ''} ${missing ? 'lost' : ''} ${st === 'done' ? 'done' : ''}" data-cid="${esc(c.id)}" tabindex="0">
         <div class="c-top"><span class="pin-tag ${st === 'done' ? 'done' : ''}">${n}</span>
           <span class="c-tag ${esc(c.type.toLowerCase())}">${esc(c.type)}</span>
           <span class="c-author" title="${esc(c.author || 'Reviewer')}">${esc(c.author || 'Reviewer')}</span>
@@ -549,7 +549,9 @@
         ${missing ? `<p class="c-warn" role="status">⚠ <span><b>Can't find this component</b> — it may have been renamed or removed. The comment is kept.</span></p>` : ''}
         <textarea data-c="text" rows="2" maxlength="8000" placeholder="What should change and how, e.g. move the button to the top right, add a phone field">${esc(c.text)}</textarea>
         ${replies ? `<ul class="c-replies">${replies}</ul>` : ''}
-        ${more ? `<button type="button" class="c-more" data-c="more" aria-expanded="false">Show all ${repliesAll.length} replies</button>` : ''}
+        ${repliesAll.length > 2 ? (expandedReplies.has(c.id)
+          ? `<button type="button" class="c-more" data-c="less" aria-expanded="true">Show fewer</button>`
+          : `<button type="button" class="c-more" data-c="more" aria-expanded="false">Show all ${repliesAll.length} replies</button>`) : ''}
         ${composer}
         <div class="c-actions">
           <span class="c-status ${st}">${statusLabel(st)}</span>
@@ -628,7 +630,7 @@
       const all = listFor(key).filter(c => !c.deleted), list = shownFor(all), wrap = current ? $('s-comments') : $('dg-comments');
       if (current) all.forEach(c => { c.missing = componentMissing(c, framesInStage()[c.frameIndex]); });
       let html = list.length ? list.map(c => commentHTML(c, all.indexOf(c) + 1)).join('') : '';
-      if (!list.length) html += `<p class="c-empty">${all.length ? 'No comments match this filter.' : 'No comments yet'}</p>`;
+      if (!list.length) html += `<p class="c-empty">${all.length ? 'No comments match this filter.' : (FB && FB.loading ? 'Loading comments…' : 'No comments yet')}</p>`;
       if (draft) html += draftHTML();
       wrap.innerHTML = html;
       const openN = all.filter(c => statusOf(c) !== 'done').length;
@@ -672,20 +674,32 @@
           if (FB) FB.setStatus(c, next); else { c.done = next === 'done'; c.status = next; }
           save(); refreshComments();
         };
-        el.querySelector('[data-c=reply]').onclick = () => { replyOpen.add(c.id); replyError.delete(c.id); refreshComments(); };
+        const replyBtn = el.querySelector('[data-c=reply]');
+        if (replyBtn) replyBtn.onclick = () => { replyOpen.add(c.id); replyError.delete(c.id); refreshComments(); };
         const cancelReply = el.querySelector('[data-c=reply-cancel]');
-        if (cancelReply) cancelReply.onclick = () => { replyOpen.delete(c.id); replyError.delete(c.id); refreshComments(); };
+        if (cancelReply) cancelReply.onclick = () => { replyOpen.delete(c.id); replyError.delete(c.id); replyDrafts.delete(c.id); refreshComments(); };
+        const replyBox = el.querySelector('[data-c=reply]');
+        if (replyBox) {
+          replyBox.oninput = () => replyDrafts.set(c.id, replyBox.value);
+          replyBox.onkeydown = ev => {
+            if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); el.querySelector('[data-c=reply-post]')?.click(); }
+            else if (ev.key === 'Escape') { ev.preventDefault(); replyOpen.delete(c.id); refreshComments(); }
+          };
+        }
         const post = el.querySelector('[data-c=reply-post]');
         if (post) post.onclick = () => {
           const box = el.querySelector('[data-c=reply]');
           if (!box.value.trim()) { replyError.set(c.id, 'Write a reply first.'); refreshComments(); el.querySelector('[data-c=reply]')?.focus(); return; }
           const author = FB && !FB.hasReviewer() ? FB.setReviewer(el.querySelector('[data-c=name]')?.value || '') : undefined;
           if (FB) FB.addReply(c, box.value, author); else { c.replies = c.replies || []; c.replies.push({ id: 'r-' + Date.now(), author: 'Reviewer', text: box.value, at: new Date().toISOString() }); }
-          replyOpen.delete(c.id); replyError.delete(c.id); save(); refreshComments();
+          replyOpen.delete(c.id); replyError.delete(c.id); replyDrafts.delete(c.id); save(); refreshComments();
         };
         const more = el.querySelector('[data-c=more]');
         if (more) more.onclick = () => { expandedReplies.add(c.id); refreshComments(); };
-        el.querySelector('[data-c=del]').onclick = () => { confirmDelete.add(c.id); refreshComments(); };
+        const less = el.querySelector('[data-c=less]');
+        if (less) less.onclick = () => { expandedReplies.delete(c.id); refreshComments(); };
+        const delBtn = el.querySelector('[data-c=del]');
+        if (delBtn) delBtn.onclick = () => { confirmDelete.add(c.id); refreshComments(); };
         const no = el.querySelector('[data-c=del-no]');
         if (no) no.onclick = () => { confirmDelete.delete(c.id); refreshComments(); };
         const yes = el.querySelector('[data-c=del-yes]');
@@ -704,6 +718,7 @@
       if (dEl) {
         const ta = dEl.querySelector('[data-draft=text]');
         ta.oninput = () => { draft.text = ta.value; if (draft.error) { draft.error = ''; const err = dEl.querySelector('.c-error'); err.hidden = true; err.textContent = ''; } };
+        ta.onkeydown = ev => { if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); dEl.querySelector('[data-draft=add]')?.click(); } };
         dEl.querySelector('[data-draft=add]').onclick = () => {
           const text = draft.text.trim();
           if (!text) { draft.error = 'Write a comment first.'; refreshComments(); document.querySelector('[data-draft] textarea')?.focus(); return; }

@@ -701,7 +701,7 @@ def shared_checks(browser, root):
         cb = ctx('Ben'); pb = page(cb)
         pb.goto(base + '/wireframes.html', wait_until='domcontentloaded'); pb.wait_for_timeout(1200)
         pb.select_option('#screen-select', 'po-list'); pb.wait_for_timeout(300)
-        pb.evaluate("window.dispatchEvent(new Event('focus'))"); pb.wait_for_timeout(1200)
+        pb.bring_to_front(); pb.evaluate("window.dispatchEvent(new Event('focus'))"); pb.wait_for_timeout(1200)
         check(pb.query_selector('[data-cid]') is not None and pb.input_value('[data-cid] [data-c=text]') == 'shared comment from Ann',
               'context B did not see A without a reload')
 
@@ -715,14 +715,29 @@ def shared_checks(browser, root):
         d = wait_doc(lambda d: any(any(r.get('text') == 'reply from Ann' for r in c.get('replies', [])) for c in d.get('comments', [])))
         check(d is not None, 'the reply was not saved')
         check(any(c.get('status') == 'answered' for c in d.get('comments', [])), 'a reply did not move the comment to answered')
-        pb.evaluate("window.dispatchEvent(new Event('focus'))"); pb.wait_for_timeout(1200)
+        pb.bring_to_front(); pb.evaluate("window.dispatchEvent(new Event('focus'))")
+        try: pb.wait_for_function("document.querySelector('#s-comments').innerText.includes('reply from Ann')", timeout=8000)
+        except Exception: pass
         check('reply from Ann' in pb.inner_text('#s-comments'), 'context B did not receive the reply')
         pb.click('[data-cid] [data-c=reply]'); pb.wait_for_timeout(150)
         pb.fill('[data-cid] [data-c=reply]', 'reply from Ben'); pb.click('[data-cid] [data-c=reply-post]'); pb.wait_for_timeout(1200)
         d = wait_doc(lambda d: any(len([r for r in c.get('replies', []) if r.get('text') in ('reply from Ann', 'reply from Ben')]) == 2 for c in d.get('comments', [])))
         check(d is not None, 'the two replies did not merge')
-        pa.evaluate("window.dispatchEvent(new Event('focus'))"); pa.wait_for_timeout(1200)
+        pa.bring_to_front(); pa.evaluate("window.dispatchEvent(new Event('focus'))")
+        try: pa.wait_for_function("document.querySelector('#s-comments').innerText.includes('reply from Ben')", timeout=8000)
+        except Exception: pass
         check('reply from Ben' in pa.inner_text('#s-comments'), 'context A did not receive B\'s reply')
+
+        # A reply draft must survive a poll re-render; Post clears it.
+        pa.bring_to_front()
+        pa.click('[data-cid] [data-c=reply]'); pa.wait_for_timeout(150)
+        pa.fill('[data-cid] [data-c=reply]', 'draft reply survives')
+        pa.evaluate("window.dispatchEvent(new Event('focus'))"); pa.wait_for_timeout(1200)
+        check(pa.input_value('[data-cid] textarea[data-c=reply]') == 'draft reply survives', 'a poll wiped the reply draft')
+        pa.click('[data-cid] [data-c=reply-post]'); pa.wait_for_timeout(1200)
+        check(pa.query_selector('[data-cid] [data-c=reply-post]') is None, 'the reply composer stayed open after Post')
+        check(wait_doc(lambda d: any(any(r.get('text') == 'draft reply survives' for r in c.get('replies', [])) for c in d.get('comments', []))) is not None,
+              'the reply draft was not posted')
 
         # 3.1 localStorage is migrated into the shared file (done stays done, coordinates become anchor).
         legacy = [{'id': 'legacy32', 'key': 'screen:po-list', 'at': '2026-12-01T10:00:00.000Z', 'done': True,
@@ -745,9 +760,12 @@ def shared_checks(browser, root):
           a.push({id:'legacy-import-1',key:'screen:po-list',at:'2026-12-01T10:00:00.000Z',done:false,type:'Fix',text:'imported comment',
             frame:'desktop',frameIndex:0,x:40,y:30,near:'Legacy'});
           localStorage.setItem(k, JSON.stringify(a)); })()""")
-        pa.evaluate("DesignKitFeedback.refreshImport()"); pa.wait_for_timeout(200)
-        pa.click('#s-import'); pa.wait_for_timeout(200)
-        check(pa.is_visible('#s-import-confirm') and 'Import' in pa.inner_text('#s-import-confirm'), 'Import has no inline confirm')
+        pa.bring_to_front()
+        pa.evaluate("DesignKitFeedback.refreshImport()")
+        pa.wait_for_selector('#s-import:not(.hidden)', timeout=5000)
+        pa.click('#s-import')
+        pa.wait_for_selector('#s-import-confirm:not(.hidden)', timeout=5000)
+        check('Import' in pa.inner_text('#s-import-confirm'), 'Import has no inline confirm')
         pa.click('[data-import-go]'); pa.wait_for_timeout(1200)
         d = wait_doc(lambda d: any(c.get('id') == 'legacy-import-1' for c in d.get('comments', [])))
         check(d is not None, 'Import browser comments did not write the comment')
@@ -758,6 +776,20 @@ def shared_checks(browser, root):
         check(pa.is_visible('#s-sheet-toggle') and not pa.is_visible('#c-mode'), 'the mobile Comments button is not single')
         pa.click('#s-sheet-toggle'); pa.wait_for_timeout(300)
         check(pa.is_visible('#s-comments-panel'), 'the shared comments sheet does not open at 375')
+
+        # XSS: a v1 comment id must not inject markup through data-mcid.
+        bad_id = '\"><img src=x onerror=alert(1)>'
+        (project / 'feedback' / 'mock.json').write_text(json.dumps([{
+            'id': bad_id, 'key': 'screen:po-list:mock', 'at': '2026-12-01T10:00:00.000Z', 'done': False,
+            'type': 'Fix', 'text': 'xss comment', 'frame': 'screen', 'x': 40, 'y': 30,
+        }]), encoding='utf-8')
+        cx = ctx(None); px = page(cx); alerts = []
+        px.on('dialog', lambda dlg: (alerts.append(dlg.message), dlg.dismiss()))
+        px.goto(base + '/mock.html', wait_until='domcontentloaded'); px.wait_for_timeout(1600)
+        px.select_option('#screen-select', 'po-list:mock'); px.wait_for_timeout(500)
+        check(not alerts, f'a v1 comment id executed script: {alerts}')
+        check(px.eval_on_selector_all('#c-list img', 'els => els.length') == 0, 'a v1 comment id injected an element')
+        check('xss comment' in px.evaluate("document.querySelector('#c-list [data-mcid] textarea')?.value || ''"), 'the XSS comment card is missing')
 
         # PUT failure: the badge turns red, keeps the browser copy and offers Retry.
         proc.terminate()
@@ -783,6 +815,16 @@ def shared_checks(browser, root):
         stored_local = pf.evaluate("JSON.parse(localStorage.getItem('wf-feedback:'+location.pathname)||'[]')")
         new_local = [c for c in stored_local if c.get('text') == 'local draft comment']
         check(bool(new_local) and new_local[0].get('author') == 'Reviewer', 'an unnamed reviewer did not fall back to Reviewer')
+        # The same payload in a local 3.1 comment must not run through the wireframe data-cid.
+        bad = {'id': '\"><img src=x onerror=alert(1)>', 'key': 'screen:po-list', 'at': '2026-12-01T10:00:00.000Z',
+               'done': False, 'type': 'Fix', 'text': 'xss wf', 'frame': 'desktop', 'frameIndex': 0, 'x': 40, 'y': 30}
+        cxx = ctx(None, [bad]); pxx = page(cxx); alerts2 = []
+        pxx.on('dialog', lambda dlg: (alerts2.append(dlg.message), dlg.dismiss()))
+        pxx.goto(root.resolve().as_uri() + '/wireframes.html', wait_until='domcontentloaded'); pxx.wait_for_timeout(1200)
+        pxx.select_option('#screen-select', 'po-list'); pxx.wait_for_timeout(300)
+        check(not alerts2, f'a local 3.1 comment id executed script: {alerts2}')
+        check(pxx.eval_on_selector_all('#s-comments img', 'els => els.length') == 0, 'a local 3.1 comment id injected an element')
+        check('xss wf' in pxx.evaluate("document.querySelector('#s-comments [data-cid] textarea')?.value || ''"), 'the local XSS comment card is missing')
     finally:
         for c in contexts:
             try: c.close()

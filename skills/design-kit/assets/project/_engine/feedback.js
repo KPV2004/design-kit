@@ -32,6 +32,8 @@
     pollTimer: 0,
     started: false,
     remoteIds: new Set(),
+    allowWrite: false,
+    loading: false,
   };
 
   const now = () => new Date().toISOString();
@@ -157,7 +159,8 @@
     if (ta !== tb) base = ta > tb ? a : b;
     else if (Boolean(a.deleted) !== Boolean(b.deleted)) base = a.deleted ? a : b;
     else if ((a.replies || []).length !== (b.replies || []).length) base = (a.replies || []).length > (b.replies || []).length ? a : b;
-    else base = stableBase(a) <= stableBase(b) ? a : b; // deterministic tie (schema §1.4)
+    else if (a.id !== b.id) base = String(a.id) < String(b.id) ? a : b; // schema §1.4: lower id wins
+    else base = stableBase(a) <= stableBase(b) ? a : b; // same id: deterministic content tie
     const other = base === a ? b : a;
     const out = { ...base };
     out.createdAt = a.createdAt || b.createdAt;
@@ -188,6 +191,7 @@
   }
 
   function writeLocal() {
+    if (!state.allowWrite) return; // never overwrite the 3.1 cache before the first successful PUT
     try { localStorage.setItem(state.storeKey, JSON.stringify(state.comments)); }
     catch { toast('Could not save in this browser'); }
   }
@@ -231,6 +235,7 @@
     }
     const remote = migrate(doc.comments || doc);
     const remoteRev = Number.isInteger(doc.revision) ? doc.revision : 0;
+    state.loading = false;
     state.remoteIds = new Set(remote.map(c => c.id));
     const needsPush = state.mode === 'shared' && !state.readOnly && localOnly(remote);
     const merged = mergeLists(state.comments, remote);
@@ -244,11 +249,13 @@
     if (state.mode !== 'shared' || state.readOnly || state.inflight) return;
     if (document.visibilityState !== 'visible') return;
     state.inflight = true;
+    state.loading = true;
+    changed();
     try {
       const r = await fetch(`/_feedback/${state.page}.json`, { cache: 'no-store' });
       if (r.ok) handleRemote(await r.json());
     } catch { /* local fallback: keep the browser copy, never lose it */ }
-    finally { state.inflight = false; }
+    finally { state.inflight = false; state.loading = false; changed(); }
   }
 
   async function push(list) {
@@ -268,6 +275,8 @@
           replace(migrate(doc.comments || []));
           state.revision = Number.isInteger(doc.revision) ? doc.revision : state.revision + 1;
           state.dirty = false;
+          state.allowWrite = true;
+          writeLocal();
           state.remoteIds = new Set(state.comments.filter(c => !c.deleted).map(c => c.id));
           markImported(state.revision);
           renderBadge('shared');
@@ -292,6 +301,16 @@
     return false;
   }
 
+  function flushKeepalive() {
+    if (state.mode !== 'shared' || state.readOnly || !state.dirty) return;
+    try {
+      fetch(`/_feedback/${state.page}.json`, {
+        method: 'PUT', keepalive: true,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ version: VERSION, page: state.page, revision: state.revision, comments: state.comments }),
+      }).catch(() => {});
+    } catch {}
+  }
   function save() {
     writeLocal();
     updateImportButtons();
@@ -368,12 +387,18 @@
     state.page = opts.page;
     state.storeKey = opts.storeKey;
     state.onChange = opts.onChange || null;
+    let raw = '';
+    try { raw = localStorage.getItem(state.storeKey) || ''; } catch {}
+    if (raw) { try { localStorage.setItem(`design-kit.3.2.backup.${state.page}`, raw); } catch {} }
     replace(readLocal());
-    // Persist the normalized 3.1 -> 3.2 objects in the browser cache right away;
-    // the shared file is only written after the server answered (below).
-    writeLocal();
+    // The engine calls save() once during boot; do not overwrite the 3.1 cache before the first
+    // shared PUT (or the first user change) has succeeded.
+    state.allowWrite = false;
+    setTimeout(() => { state.allowWrite = true; }, 0);
     renderBadge('local');
     updateImportButtons();
+    window.addEventListener('pagehide', flushKeepalive);
+    window.addEventListener('beforeunload', flushKeepalive);
     document.addEventListener('click', e => {
       if (e.target.closest('[data-feedback-retry]')) {
         e.preventDefault();
@@ -411,6 +436,7 @@
     get mode() { return state.mode; },
     get revision() { return state.revision; },
     get readOnly() { return state.readOnly; },
+    get loading() { return state.loading; },
     get page() { return state.page; },
     VERSION, STATUSES,
   };
