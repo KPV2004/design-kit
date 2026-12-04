@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import os
 import re
 import sys
@@ -44,6 +45,8 @@ FEEDBACK_PREFIX = "/_feedback/"
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
 STATUSES = {"open", "answered", "done"}
 TYPES = {"Fix", "Question", "Add", "Remove"}
+TRANSIENT_CLASSES = {"pick", "wf-pick", "mk-pick", "comp-hover", "wf-comp-hover", "mk-comp-hover"}
+TRANSIENT_DATA = {"data-wf-tab", "data-mk-tab"}
 
 # One lock per page: two PUTs for one page run one after the other, so the
 # second sees the new revision and answers 409 instead of corrupting the file.
@@ -65,6 +68,22 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
+def is_iso(value: object) -> bool:
+    """ISO 8601 with a time zone (a trailing Z counts), as verify.py checks."""
+    if not isinstance(value, str) or not value:
+        return False
+    try:
+        datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return True
+    except ValueError:
+        return False
+
+
+def stamp() -> str:
+    """A compact UTC stamp for backup names."""
+    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+
+
 def empty_document(page: str) -> dict:
     return {"version": SCHEMA_VERSION, "page": page, "revision": 0, "updatedAt": None, "comments": []}
 
@@ -76,33 +95,43 @@ class SchemaError(ValueError):
 
 
 def validate_comment(comment: object, where: str) -> list[str]:
+    """Rules of docs/3.2-schema.md §1.2, kept in step with verify.py."""
     errors: list[str] = []
     if not isinstance(comment, dict):
         return [f"{where}: must be an object"]
     cid = comment.get("id")
     if not isinstance(cid, str) or not ID_RE.match(cid):
         errors.append(f"{where}.id: must match [A-Za-z0-9_-]{{6,64}}")
+    key = comment.get("key")
+    if not isinstance(key, str) or not (key.startswith("screen:") or key.startswith("diagram:")):
+        errors.append(f'{where}.key: must be "screen:<id>" or "diagram:<title>"')
     author = comment.get("author")
     if not isinstance(author, str) or not 1 <= len(author) <= MAX_AUTHOR:
         errors.append(f"{where}.author: must be 1-{MAX_AUTHOR} characters")
     for field in ("createdAt", "updatedAt"):
-        if not isinstance(comment.get(field), str) or not comment.get(field):
-            errors.append(f"{where}.{field}: must be an ISO timestamp string")
+        if not is_iso(comment.get(field)):
+            errors.append(f"{where}.{field}: must be ISO 8601 UTC")
     status = comment.get("status")
-    if status is not None and status not in STATUSES:
+    if status is None:
+        if "done" not in comment:
+            errors.append(f"{where}.status: required (or a legacy done flag)")
+    elif status not in STATUSES:
         errors.append(f"{where}.status: must be open, answered or done")
-    if status is None and "done" not in comment:
-        errors.append(f"{where}.status: required (or a legacy done flag)")
-    if not isinstance(comment.get("deleted"), bool):
+    if not isinstance(comment.get("deleted", False), bool):
         errors.append(f"{where}.deleted: must be a boolean")
-    if comment.get("deleted") is True and not isinstance(comment.get("deletedAt"), str):
-        errors.append(f"{where}.deletedAt: required when deleted is true")
+    deleted = comment.get("deleted", False) is True
+    if deleted and not is_iso(comment.get("deletedAt")):
+        errors.append(f"{where}.deletedAt: required when deleted is true (ISO 8601)")
     ctype = comment.get("type")
-    if ctype is not None and ctype not in TYPES:
+    if ctype is None:
+        errors.append(f"{where}.type: required (Fix/Question/Add/Remove)")
+    elif ctype not in TYPES:
         errors.append(f"{where}.type: must be Fix, Question, Add or Remove")
-    text = comment.get("text", "")
-    if not isinstance(text, str) or len(text) > MAX_TEXT:
-        errors.append(f"{where}.text: must be a string of at most {MAX_TEXT} characters")
+    text = comment.get("text")
+    if not isinstance(text, str):
+        errors.append(f"{where}.text: must be a string")
+    elif len(text) > MAX_TEXT:
+        errors.append(f"{where}.text: at most {MAX_TEXT} characters")
     replies = comment.get("replies", [])
     if not isinstance(replies, list):
         errors.append(f"{where}.replies: must be an array")
@@ -116,23 +145,57 @@ def validate_comment(comment: object, where: str) -> list[str]:
                 errors.append(f"{label}: must be an object")
                 continue
             rid = reply.get("id")
-            if not isinstance(rid, str) or not rid:
-                errors.append(f"{label}.id: required")
+            if not isinstance(rid, str) or not ID_RE.match(rid):
+                errors.append(f"{label}.id: must match [A-Za-z0-9_-]{{6,64}}")
             elif rid in seen:
                 errors.append(f"{label}.id: duplicate reply id")
             else:
                 seen.add(rid)
-            if not isinstance(reply.get("author"), str) or not reply.get("author"):
-                errors.append(f"{label}.author: required")
+            if not isinstance(reply.get("author"), str) or not 1 <= len(reply.get("author")) <= MAX_AUTHOR:
+                errors.append(f"{label}.author: must be 1-{MAX_AUTHOR} characters")
             rtext = reply.get("text")
-            if not isinstance(rtext, str) or len(rtext) > MAX_REPLY_TEXT:
-                errors.append(f"{label}.text: must be a string of at most {MAX_REPLY_TEXT}")
-            if not isinstance(reply.get("at"), str) or not reply.get("at"):
-                errors.append(f"{label}.at: required")
-    for optional in ("component", "anchor"):
-        value = comment.get(optional)
-        if value is not None and not isinstance(value, dict):
-            errors.append(f"{where}.{optional}: must be an object or null")
+            if not isinstance(rtext, str):
+                errors.append(f"{label}.text: must be a string")
+            elif len(rtext) > MAX_REPLY_TEXT:
+                errors.append(f"{label}.text: at most {MAX_REPLY_TEXT} characters")
+            if not is_iso(reply.get("at")):
+                errors.append(f"{label}.at: must be ISO 8601 UTC")
+    component = comment.get("component")
+    if component is not None:
+        if not isinstance(component, dict):
+            errors.append(f"{where}.component: must be an object or null")
+        else:
+            if not isinstance(component.get("tag"), str) or not component.get("tag"):
+                errors.append(f"{where}.component.tag: required")
+            if not isinstance(component.get("selector"), str):
+                errors.append(f"{where}.component.selector: required")
+            classes = component.get("classes", [])
+            if not isinstance(classes, list) or not all(isinstance(c, str) for c in classes):
+                errors.append(f"{where}.component.classes: must be an array of strings")
+            else:
+                bad = sorted(set(classes) & TRANSIENT_CLASSES)
+                if bad:
+                    errors.append(f"{where}.component.classes: transient class(es) {bad} must not be saved")
+            data = component.get("data", {})
+            if not isinstance(data, dict):
+                errors.append(f"{where}.component.data: must be an object")
+            else:
+                bad = sorted(k for k in data if k in TRANSIENT_DATA or k.startswith("data-c"))
+                if bad:
+                    errors.append(f"{where}.component.data: transient attribute(s) {bad} must not be saved")
+    anchor = comment.get("anchor")
+    if anchor is not None:
+        if not isinstance(anchor, dict):
+            errors.append(f"{where}.anchor: must be an object or null")
+        else:
+            if not isinstance(anchor.get("frame"), str) or not anchor.get("frame"):
+                errors.append(f"{where}.anchor.frame: required")
+            if isinstance(anchor.get("frameIndex"), bool) or not isinstance(anchor.get("frameIndex"), int):
+                errors.append(f"{where}.anchor.frameIndex: must be an integer")
+            for axis in ("x", "y"):
+                value = anchor.get(axis)
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    errors.append(f"{where}.anchor.{axis}: must be a number")
     return errors
 
 
@@ -192,6 +255,12 @@ class FeedbackHandler(SimpleHTTPRequestHandler):
 
     # --- routing ---------------------------------------------------------
     def do_GET(self) -> None:  # noqa: N802 (http.server naming)
+        self._route(head=False)
+
+    def do_HEAD(self) -> None:  # noqa: N802
+        self._route(head=True)
+
+    def _route(self, head: bool) -> None:
         path = unquote(urlparse(self.path).path)
         if path == FEEDBACK_PREFIX + "ping":
             self._ping()
@@ -201,12 +270,9 @@ class FeedbackHandler(SimpleHTTPRequestHandler):
             if path.startswith(FEEDBACK_PREFIX):
                 self._error(HTTPStatus.NOT_FOUND, "not_found", "No such feedback page.")
             else:
-                self._static()
+                self._static(head=head)
             return
         self._get(page)
-
-    def do_HEAD(self) -> None:  # noqa: N802
-        self.do_GET()
 
     def do_PUT(self) -> None:  # noqa: N802
         page = self._page_from_path(unquote(urlparse(self.path).path))
@@ -216,7 +282,11 @@ class FeedbackHandler(SimpleHTTPRequestHandler):
         self._put(page)
 
     def _method_not_allowed(self) -> None:
-        self._error(HTTPStatus.METHOD_NOT_ALLOWED, "method_not_allowed", "Use GET or PUT.")
+        self._json(
+            HTTPStatus.METHOD_NOT_ALLOWED,
+            {"error": "method_not_allowed", "message": "Use GET or PUT."},
+            {"Allow": "GET, HEAD, PUT"},
+        )
 
     def do_POST(self) -> None:  # noqa: N802
         self._reject_other()
@@ -260,23 +330,65 @@ class FeedbackHandler(SimpleHTTPRequestHandler):
             return None
         return target
 
-    def _read_current(self, page: str) -> tuple[dict | list, bool]:
+    def _read_current(self, page: str) -> tuple[dict | None, bool, str | None, str | None, bool]:
+        """Read one page.
+
+        Returns (document, exists, backup_name, error, legacy). A damaged file
+        is copied to <page>.json.bad-<stamp> first, so a later PUT can replace
+        the page without losing the bytes; when the copy fails the caller
+        answers 500 damaged_file and nothing is overwritten.
+        """
         target = self._feedback_path(page)
         if target is None:
-            return empty_document(page), False
+            return empty_document(page), False, None, None, False
         try:
             with open(target, encoding="utf-8") as handle:
-                return json.load(handle), True
+                document = json.load(handle)
         except FileNotFoundError:
-            return empty_document(page), False
-        except (OSError, ValueError):
-            # A damaged file is served as empty so the client can still load;
-            # a PUT with revision 0 then replaces it.
-            return empty_document(page), False
+            return empty_document(page), False, None, None, False
+        except OSError:
+            return None, False, None, "read_failed", False
+        except (UnicodeDecodeError, ValueError):
+            return self._quarantine(page, target)
+        if isinstance(document, list):
+            # Version 1 (a bare array) reads as a v2 envelope; the client
+            # upgrades it and the next PUT stores version 2.
+            return (
+                {"version": SCHEMA_VERSION, "page": page, "revision": 0, "updatedAt": None, "comments": document},
+                True,
+                None,
+                None,
+                True,
+            )
+        if not isinstance(document, dict):
+            return self._quarantine(page, target)
+        try:
+            validate_document(document, page)
+        except SchemaError:
+            return self._quarantine(page, target)
+        return document, True, None, None, False
+
+    def _quarantine(self, page: str, target: str) -> tuple[dict | None, bool, str | None, str | None, bool]:
+        name = os.path.basename(target) + ".bad-" + stamp()
+        backup = os.path.join(os.path.dirname(target), name)
+        try:
+            shutil.copyfile(target, backup)
+        except OSError:
+            return None, False, None, "damaged_file", False
+        sys.stderr.write(f"feedback: damaged {os.path.basename(target)} copied to {name}\n")
+        return empty_document(page), False, name, None, False
 
     def _get(self, page: str) -> None:
-        document, exists = self._read_current(page)
-        self._json(HTTPStatus.OK, document, {"X-Feedback-Exists": "1" if exists else "0"})
+        document, exists, backup, error, legacy = self._read_current(page)
+        if error:
+            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, error, "Could not read the feedback file.")
+            return
+        headers = {"X-Feedback-Exists": "1" if exists else "0"}
+        if backup:
+            headers["X-Feedback-Backup"] = backup
+        if legacy:
+            headers["X-Feedback-Legacy"] = "1"
+        self._json(HTTPStatus.OK, document, headers)
 
     def _put(self, page: str) -> None:
         content_type = self.headers.get("Content-Type", "")
@@ -289,6 +401,9 @@ class FeedbackHandler(SimpleHTTPRequestHandler):
             length = int(raw_length) if raw_length is not None else None
         except ValueError:
             self._error(HTTPStatus.BAD_REQUEST, "invalid_json", "Content-Length is not a number.")
+            return
+        if length is not None and length < 0:
+            self._error(HTTPStatus.BAD_REQUEST, "invalid_json", "Content-Length must not be negative.")
             return
         if length is not None and length > MAX_BODY_BYTES:
             # Read and drop the body before answering: an early 413 while the
@@ -336,7 +451,10 @@ class FeedbackHandler(SimpleHTTPRequestHandler):
             return
         lock = _lock_for(page)
         with lock:
-            current, _ = self._read_current(page)
+            current, _, _, read_error, _ = self._read_current(page)
+            if read_error:
+                self._error(HTTPStatus.INTERNAL_SERVER_ERROR, read_error, "Could not read the feedback file.")
+                return
             current_revision = current.get("revision") if isinstance(current, dict) else 0
             if revision != current_revision:
                 body = dict(current) if isinstance(current, dict) else empty_document(page)
@@ -383,9 +501,12 @@ class FeedbackHandler(SimpleHTTPRequestHandler):
             raise
 
     # --- static files ----------------------------------------------------
-    def _static(self) -> None:
+    def _static(self, head: bool = False) -> None:
         # SimpleHTTPRequestHandler serves from directory= set by the server.
-        super().do_GET()
+        if head:
+            super().do_HEAD()
+        else:
+            super().do_GET()
 
     def list_directory(self, path):  # noqa: ARG002 - no directory listings
         self._error(HTTPStatus.NOT_FOUND, "not_found", "No directory listing.")

@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 import re
+import stat
 import tempfile
 import threading
 import unittest
@@ -191,6 +192,112 @@ class FeedbackServerTest(unittest.TestCase):
         status, _, body = self.request("GET", "/feedback/")
         self.assertEqual(status, 404)
         self.assertEqual(body["error"], "not_found")
+
+
+
+    # --- damaged files, protocol details, verify parity -------------------
+    def test_damaged_json_is_backed_up_before_it_can_be_overwritten(self):
+        original = b'{"version": 2, "page": "mock", "revision": 9, "comments": ['
+        (self.feedback / "mock.json").write_bytes(original)
+        status, headers, body = self.request("GET", "/_feedback/mock.json")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get("x-feedback-exists"), "0")
+        backup = headers.get("x-feedback-backup")
+        self.assertTrue(backup and backup.startswith("mock.json.bad-"), backup)
+        self.assertEqual((self.feedback / backup).read_bytes(), original)
+        self.assertEqual(body["revision"], 0)
+        # A PUT with revision 0 may now replace the page; the bytes stay in the backup.
+        status, _, saved = self.put("mock", {"version": 2, "page": "mock", "revision": 0, "comments": []})
+        self.assertEqual(status, 200, saved)
+        self.assertEqual((self.feedback / backup).read_bytes(), original)
+        self.assertTrue((self.feedback / "mock.json").exists())
+
+    def test_schema_invalid_file_is_quarantined(self):
+        bad = {"version": 2, "page": "mock", "revision": 3, "comments": [{"id": "c-bad"}]}
+        (self.feedback / "mock.json").write_text(json.dumps(bad), encoding="utf-8")
+        status, headers, _ = self.request("GET", "/_feedback/mock.json")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get("x-feedback-exists"), "0")
+        backup = headers.get("x-feedback-backup")
+        self.assertTrue(backup)
+        self.assertEqual(json.loads((self.feedback / backup).read_text(encoding="utf-8")), bad)
+
+    def test_backup_failure_answers_500_and_keeps_the_file(self):
+        target = self.feedback / "mock.json"
+        original = b"{ broken"
+        target.write_bytes(original)
+        os.chmod(self.feedback, 0o500)
+        try:
+            status, _, body = self.request("GET", "/_feedback/mock.json")
+            if os.geteuid() == 0:  # root ignores the mode; nothing to prove
+                self.skipTest("running as root, cannot make the folder read-only")
+            self.assertEqual((status, body["error"]), (500, "damaged_file"))
+            self.assertEqual(target.read_bytes(), original)
+        finally:
+            os.chmod(self.feedback, 0o700)
+
+    def test_written_file_passes_verify_feedback_checks(self):
+        self.seed(comments=[comment(replies=[{"id": "r-abc123", "author": "agent", "text": "done", "at": "2026-12-04T10:00:00.000Z"}])])
+        spec = importlib.util.spec_from_file_location("dk_verify", REPO / "skills/design-kit/scripts/verify.py")
+        verify = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(verify)
+        verify.errors, verify.warns = [], []
+        verify.feedback_checks(self.root)
+        self.assertEqual(verify.errors, [])
+
+    def test_legacy_array_reads_as_a_v2_envelope(self):
+        legacy = [{"id": "c-old", "key": "screen:po", "text": "old", "type": "Fix"}]
+        (self.feedback / "mock.json").write_text(json.dumps(legacy), encoding="utf-8")
+        status, headers, body = self.request("GET", "/_feedback/mock.json")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get("x-feedback-legacy"), "1")
+        self.assertEqual(body["version"], 2)
+        self.assertEqual(body["revision"], 0)
+        self.assertEqual(body["comments"], legacy)
+
+    def test_validation_matches_the_schema(self):
+        good = comment()
+        cases = {
+            "key": {**good, "key": "po-list"},
+            "createdAt": {**good, "createdAt": "yesterday"},
+            "type": {**good, "type": "Nope"},
+            "reply id": {**good, "replies": [{"id": "x", "author": "a", "text": "t", "at": "2026-12-04T10:00:00.000Z"}]},
+            "transient class": {**good, "component": {"tag": "button", "selector": "b", "classes": ["mk-pick"], "data": {}}},
+            "data-c": {**good, "component": {"tag": "button", "selector": "b", "classes": [], "data": {"data-cid": "1"}}},
+            "anchor": {**good, "anchor": {"frame": "desktop", "frameIndex": 0}},
+        }
+        for name, bad in cases.items():
+            with self.subTest(name=name):
+                status, _, body = self.put("mock", {"version": 2, "page": "mock", "revision": 0, "comments": [bad]})
+                self.assertEqual((status, body["error"]), (400, "invalid_schema"))
+                self.assertTrue(body["details"])
+
+    def test_head_and_405_carry_the_right_headers(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            conn.request("HEAD", "/_feedback/ping")
+            response = conn.getresponse()
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.read(), b"")
+            self.assertGreater(int(response.getheader("Content-Length")), 0)
+        finally:
+            conn.close()
+        status, headers, body = self.request("POST", "/_feedback/mock.json", {"version": 2}, {"Content-Type": "application/json"})
+        self.assertEqual((status, body["error"]), (405, "method_not_allowed"))
+        self.assertEqual(headers.get("allow"), "GET, HEAD, PUT")
+
+    def test_negative_content_length_is_a_bad_request(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            conn.putrequest("PUT", "/_feedback/mock.json")
+            conn.putheader("Content-Type", "application/json")
+            conn.putheader("Content-Length", "-1")
+            conn.endheaders()
+            response = conn.getresponse()
+            body = json.loads(response.read())
+            self.assertEqual((response.status, body["error"]), (400, "invalid_json"))
+        finally:
+            conn.close()
 
 
 if __name__ == "__main__":
