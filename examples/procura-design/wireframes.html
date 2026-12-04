@@ -17,7 +17,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600&display=swap" rel="stylesheet">
 <script>
-  tailwind.config = { theme: { extend: { fontFamily: { sans: ['"IBM Plex Sans Thai"', 'Tahoma', 'system-ui', 'sans-serif'] } } } };
+  if (window.tailwind) tailwind.config = { theme: { extend: { fontFamily: { sans: ['"IBM Plex Sans Thai"', 'Tahoma', 'system-ui', 'sans-serif'] } } } };
   /* ===== CONFIG ===== version must equal design.md version */
   const WF = { app: 'Procura', version: '1.2' };
 </script>

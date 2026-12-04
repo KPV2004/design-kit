@@ -1,6 +1,6 @@
 ---
 name: design-kit
-description: Design UX/UI for an app or feature and deliver an AI-readable design project — design.md (colors light + dark, typography, icons, components), wireframes of every screen (zoom, pinned comments, diagrams page) built together with a clickable HTML + Tailwind mock (theme picker), dev diagrams (user flow, ER, state, sequence, API contract), a stand-alone UX spec (states, exact error text, interactions, copy deck), design tokens with platform mapping, and an AGENTS.md guide — English by default, kept in sync on change. Use whenever the user asks to design, mock up, wireframe, plan screens, choose colors, icons or a theme, write design.md, lay out a page, form, report, dashboard, or mobile app — ERP/back-office, web, or mobile — even if they only say "ออกแบบหน้าจอ", "ทำ wireframe", "ทำ mockup", "เลือกสี", "ทำ design.md", "วาง layout", "UX/UI", ask to change an existing design ("แก้หน้า...", "เปลี่ยนสี...", "เพิ่มหน้า..."), or paste wireframe feedback ("Wireframe feedback — ...").
+description: Design UX/UI for an app or feature and deliver an AI-readable design project — design.md (colors light + dark, typography, icons, components), wireframes of every screen (zoom, comments attached to components, diagrams page) built together with a clickable HTML + Tailwind mock (theme picker), dev diagrams (user flow, ER, state, sequence, API contract), a stand-alone UX spec (states, exact error text, interactions, copy deck), design tokens with platform mapping, and an AGENTS.md guide — English by default, kept in sync on change. Use whenever the user asks to design, mock up, wireframe, plan screens, choose colors, icons or a theme, write design.md, lay out a page, form, report, dashboard, or mobile app — ERP/back-office, web, or mobile — even if they only say "ออกแบบหน้าจอ", "ทำ wireframe", "ทำ mockup", "เลือกสี", "ทำ design.md", "วาง layout", "UX/UI", ask to change an existing design ("แก้หน้า...", "เปลี่ยนสี...", "เพิ่มหน้า..."), or paste wireframe feedback ("Wireframe feedback — ...").
 ---
 
 # Design Kit
@@ -131,7 +131,7 @@ Build both files in the same pass — for each inventory screen, write the wiref
 - `data-notes` explains each `.anno` marker (shown in the sidebar); a marker on an element that exists only at one width gets `data-device="desktop"` or `"mobile"`; reviewer instructions go in `data-hint`, never inside the screen. Markers must be visible at desktop width.
 - `data-state` variants (empty / loading / error) on data screens. Realistic sample data in the deliverable language (English by default; for localized apps show the app's real locales — names, codes, THB with separators, dd/MM/yyyy); hard cases visible (long names, many rows, a validation error).
 - Check responsive screens with the Mobile toggle; check every theme with the Theme dropdown.
-- The engines already provide: device filter, overview grid, zoom/pan, 💬 pinned comments (wireframes), device preview, state switcher, **theme picker** (mock toolbar — Default / Dark / presets from §2.9, remembered per browser), notes sidebar, feedback export.
+- The engines already provide: device filter, overview grid, zoom/pan, comments attached to components with dashed outlines (wireframes and mock), device preview, state switcher, **theme picker** (mock toolbar — Default / Dark / presets from §2.9, remembered per browser), notes sidebar, feedback export. In comment mode, **Tab** walks the components and **Enter** attaches a comment to the focused one; the same on 375 and in the mock. Both engines keep the page itself free of horizontal scroll at 375.
 
 ### 8. Write the UX spec (`ux-spec.md`)
 
@@ -170,11 +170,16 @@ The export looks like:
 # Wireframe feedback — Auth — v1.0
 > Exported 21/11/2026 09:14 · 2 open items · file wireframes.html
 ## [login] Sign in
-1. **Fix** · desktop · near "Sign in" · position (50%, 61%) — the button should sit flush right
-2. **Question** — why is there no LINE login?
+Component: wf-input · Email · #login-email
+1. **Fix** · desktop · near "Sign in" · position (50%, 61%) · component wf-btn · Sign in — the button should sit flush right
+2. **Question** · component wf-h1 · Sign in — why is there no LINE login?
 ## Diagram: Data model (ER)
 1. **Add** — USER needs a phone field
 ```
+
+**Use the component, not the coordinate.** A comment line carries `component <classes> · <label>` (and the section line lists every component on that screen). Find that component in the current markup by its id, its `data-*` attributes, or its `wf-*`/`mk-*` classes plus label — the class and label survive a layout change, the `position (x%, y%)` does not. Apply the change to every instance the comment names, and check the same component on the 375 frame and the matching `:mock` screen; a dashed outline is drawn around the element, so an outline around a card means the comment was on the card, not the card's contents. Legacy coordinate-only items show a small dot, not a numbered pin.
+
+**When a component is gone**, the item reads `Can't find this component · it may have been renamed or removed. The comment is kept.` An `id` or `data-*` value that no longer exists means gone — do not re-attach it to whatever element is left with a similar class. A component that still exists but is hidden (`display:none`, empty box) also counts as gone until it is shown again. Look for the same label under a new class or on a parent/child before reporting it back; never silently drop the item, and never invent a replacement component the comment did not name. Legacy coordinate-only items (no `component`) are still valid feedback: use `near "…"` and the position to find the spot, and keep their wording.
 
 Exports made by older, Thai-language engines use the same shape with `**แก้ไข**` (Fix), `**เพิ่ม**` (Add), `**ลบออก**` (Remove), `**คำถาม**` (Question) — treat them identically.
 

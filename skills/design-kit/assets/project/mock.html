@@ -68,7 +68,7 @@
     page: varColor('bg-page'), surface: varColor('bg-surface'), body: varColor('text-body'),
     muted: varColor('text-muted'), default: varColor('border-default'), input: varColor('border-input'),
   });
-  tailwind.config = { theme: { extend: {
+  if (window.tailwind) tailwind.config = { theme: { extend: {
     fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] },
     colors,
   } } };

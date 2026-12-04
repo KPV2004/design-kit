@@ -78,6 +78,11 @@
         </select>
         <span class="ml-2 text-muted">Theme:</span>
         <select id="theme-select" aria-label="Mockup theme"></select>
+        <span class="ml-2 w-px h-5 bg-neutral-300"></span>
+        <button id="c-mode" aria-pressed="false" title="Comment mode (C)">Comments <span id="c-count">0</span></button>
+        <button id="c-export" title="Export comments as markdown">Export</button>
+        <button id="c-sheet-toggle" class="c-sheet-toggle" aria-pressed="false" aria-controls="c-panel">Comments <span id="c-count-m">0</span></button>
+        <span id="c-hint" class="text-xs text-muted hidden">Comment mode on · Click a component to attach a comment · C toggles · Esc clears</span>
         <label class="ml-2 flex items-center gap-1 cursor-pointer"><input type="checkbox" id="anno-toggle" checked> Pins</label>
         <label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" id="notes-toggle" checked> Notes</label>
       </div>
@@ -85,184 +90,67 @@
   </div>
   <div id="stage" class="vp-desktop">
     <div id="device"><iframe id="frame" title="Mockup screen"></iframe></div>
+    <div id="c-warning" class="c-warning hidden" role="status"></div>
     <aside id="notes">
-      <h2 id="n-title" class="font-semibold text-base"></h2>
-      <p id="n-meta" class="text-zinc-500 text-xs mb-3"></p>
-      <div id="n-list" class="space-y-2"></div>
-      <div id="n-hint" class="mt-4 hidden"><p class="font-medium text-xs text-muted mb-1">How to try this screen</p><p class="text-xs bg-page rounded p-2"></p></div>
+      <div id="c-panel" class="c-panel" aria-label="Comments">
+        <div class="c-panel-head">
+          <div class="c-panel-title"><h2>Comments</h2><span id="c-count-line" class="c-count"></span></div>
+          <div class="c-filters" role="group" aria-label="Comment filter">
+            <button type="button" data-mcf="open" aria-pressed="true">Open</button>
+            <button type="button" data-mcf="done" aria-pressed="false">Done</button>
+            <button type="button" data-mcf="all" aria-pressed="false">All</button>
+          </div>
+          <p id="c-missing" class="c-missing hidden"></p>
+          <p class="text-xs text-muted">Comment mode: click a component to add a comment · Tab to pick with the keyboard</p>
+        </div>
+        <div id="c-list" class="c-list"></div>
+      </div>
+      <details class="n-notes">
+        <summary>Notes</summary>
+        <h2 id="n-title" class="font-semibold text-base"></h2>
+        <p id="n-meta" class="text-zinc-500 text-xs mb-3"></p>
+        <div id="n-list" class="space-y-2"></div>
+        <div id="n-hint" class="mt-4 hidden"><p class="font-medium text-xs text-muted mb-1">How to try this screen</p><p class="text-xs bg-page rounded p-2"></p></div>
+      </details>
     </aside>
   </div>
-</div>`;
+</div>
+<dialog id="c-export-dialog" class="rounded-lg p-0 w-[min(720px,95vw)]">
+  <div class="p-5 space-y-3">
+    <h2 class="font-semibold text-lg">Export comments</h2>
+    <textarea id="c-export-text" class="w-full h-80 border rounded p-2 font-mono text-xs" readonly></textarea>
+    <div class="flex flex-wrap gap-2 justify-end">
+      <button id="c-clear-done" class="border rounded px-3 py-1.5">Clear done items</button>
+      <button id="c-download" class="border rounded px-3 py-1.5">Download .md</button>
+      <button id="c-copy" class="bg-neutral-800 text-white rounded px-3 py-1.5">Copy text</button>
+      <button id="c-close-export" class="border rounded px-3 py-1.5">Close</button>
+    </div>
+  </div>
+</dialog>`;
 
   document.addEventListener('DOMContentLoaded', () => {
     if (!FRAME) document.body.insertAdjacentHTML('afterbegin', SHELL);
+    if (!FRAME) {
+      const name = (document.title.split('—')[0] || '').trim();
+      const el = document.getElementById('app-title');
+      if (el && name) el.textContent = name + ' mockup';
+    }
     document.body.classList.add('font-sans');
 
   const screens = [...document.querySelectorAll('#screens > .screen')];
   const ids = screens.map(s => s.id);
   const byId = id => screens.find(s => s.id === id);
   const firstId = () => ids.includes(location.hash.slice(1)) ? location.hash.slice(1) : ids[0];
+  // On file:// the origin is opaque ("null"), so '*' is the only target; over http(s) pin both
+  // the target origin and the event source to this page and its own iframe.
+  const FILE = location.protocol === 'file:';
+  const TARGET = FILE ? '*' : location.origin;
+  const SAFE_ID = /^[A-Za-z0-9_-]+$/;
+  const cardFor = id => SAFE_ID.test(String(id)) ? document.querySelector(`[data-mcid="${id}"]`) : null;
 
-  if (FRAME) {
-    /* ---------- Frame mode: the actual screens ---------- */
-    let curState = 'default';
-    function applyState(st) {
-      curState = st;
-      const scr = document.querySelector('.screen.active'); if (!scr) return;
-      const variants = scr.querySelectorAll('[data-state]'); if (!variants.length) return;
-      const has = [...variants].some(v => v.dataset.state === st);
-      variants.forEach(v => v.classList.toggle('show', v.dataset.state === (has ? st : 'default')));
-    }
-    window.showScreen = function (id) {
-      if (!byId(id)) return;
-      screens.forEach(s => s.classList.toggle('active', s.id === id));
-      applyState(curState);
-      window.scrollTo(0, 0);
-      if (location.hash !== '#' + id) history.replaceState(null, '', '#' + id);
-      parent.postMessage({ type: 'screen', id }, '*');
-    };
-    window.addEventListener('message', e => {
-      const d = e.data || {};
-      if (d.type === 'go') showScreen(d.id);
-      if (d.type === 'state') applyState(d.value);
-      if (d.type === 'anno') document.body.classList.toggle('hide-anno', !d.value);
-      if (d.type === 'theme') applyTheme(d.value);
-      // live --c-* values (channels string) mirrored from the shell — realtime theme/design edits
-      if (d.type === 'theme-vars' && d.map) for (const [t, v] of Object.entries(d.map)) document.documentElement.style.setProperty('--c-' + t, v);
-    });
-    window.addEventListener('hashchange', () => showScreen(location.hash.slice(1)));
-
-    /* ---------- Keyboard & ARIA behavior (WAI-ARIA authoring patterns) ---------- */
-    const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
-    const visible = el => !!(el && el.offsetParent !== null);
-    // Tabs: roving tabindex, selection follows focus
-    function selectTab(tab, focus) {
-      const list = tab.closest('[role="tablist"]'); if (!list) return;
-      list.querySelectorAll('[role="tab"]').forEach(t => {
-        const on = t === tab;
-        t.setAttribute('aria-selected', String(on)); t.tabIndex = on ? 0 : -1;
-        const panel = t.getAttribute('aria-controls') && document.getElementById(t.getAttribute('aria-controls'));
-        if (panel) panel.hidden = !on;
-      });
-      if (focus) tab.focus();
-    }
-    // Runs after the gallery renders (see bottom) so every tablist / menu on the page is initialised
-    function initWidgets() {
-      document.querySelectorAll('[role="tablist"]').forEach(list => {
-        const sel = list.querySelector('[role="tab"][aria-selected="true"]') || list.querySelector('[role="tab"]');
-        if (sel) selectTab(sel, false);
-      });
-      document.querySelectorAll('[aria-haspopup="menu"][aria-controls]').forEach(b => { b.setAttribute('aria-expanded', 'false'); const m = menuOf(b); if (m) m.hidden = true; });
-    }
-    // Dialogs: openDialog / closeDialog on a .mk-scrim (or any element) holding [role=dialog]
-    const dialogStack = [];
-    window.openDialog = function (id) {
-      const scrim = document.getElementById(id); if (!scrim) return;
-      dialogStack.push({ scrim, opener: document.activeElement });
-      scrim.classList.remove('hidden'); scrim.hidden = false;
-      const dlg = scrim.matches('[role="dialog"]') ? scrim : scrim.querySelector('[role="dialog"]') || scrim;
-      const target = dlg.querySelector('[autofocus]') || [...dlg.querySelectorAll(FOCUSABLE)].find(visible);
-      (target || dlg).focus();
-    };
-    window.closeDialog = function (id) {
-      const i = id ? dialogStack.findIndex(d => d.scrim.id === id) : dialogStack.length - 1;
-      if (i < 0) { document.getElementById(id)?.classList.add('hidden'); return; } // shown statically, never opened
-      const [{ scrim, opener }] = dialogStack.splice(i, 1);
-      scrim.classList.add('hidden');
-      if (opener && document.contains(opener)) opener.focus();
-    };
-    // Menus: button[aria-haspopup=menu][aria-controls] + [role=menu] > [role=menuitem]
-    function menuOf(btn) { return document.getElementById(btn.getAttribute('aria-controls')); }
-    function openMenu(btn, last) {
-      const m = menuOf(btn); if (!m) return;
-      m.hidden = false; btn.setAttribute('aria-expanded', 'true');
-      const items = [...m.querySelectorAll('[role="menuitem"]')]; (last ? items[items.length - 1] : items[0])?.focus();
-    }
-    function closeMenu(btn, refocus) {
-      const m = menuOf(btn); if (!m) return;
-      m.hidden = true; btn.setAttribute('aria-expanded', 'false'); if (refocus) btn.focus();
-    }
-    document.addEventListener('click', e => {
-      const t = e.target;
-      const tab = t.closest('[role="tab"]'); if (tab) selectTab(tab, false);
-      const sw = t.closest('[role="switch"]'); if (sw && !sw.disabled) sw.setAttribute('aria-checked', String(sw.getAttribute('aria-checked') !== 'true'));
-      const chip = t.closest('.mk-chip[aria-pressed]');
-      if (chip) {
-        const group = chip.closest('[data-select="single"]');
-        if (group) group.querySelectorAll('.mk-chip[aria-pressed]').forEach(c => c.setAttribute('aria-pressed', String(c === chip)));
-        else chip.setAttribute('aria-pressed', String(chip.getAttribute('aria-pressed') !== 'true'));
-      }
-      const mb = t.closest('[aria-haspopup="menu"][aria-controls]');
-      document.querySelectorAll('[aria-haspopup="menu"][aria-expanded="true"]').forEach(b => { if (b !== mb) closeMenu(b, false); });
-      if (mb) mb.getAttribute('aria-expanded') === 'true' ? closeMenu(mb, false) : openMenu(mb, false);
-      else if (t.closest('[role="menuitem"]')) { const m = t.closest('[role="menu"]'); const b = m && document.querySelector(`[aria-controls="${m.id}"]`); if (b) closeMenu(b, true); }
-    });
-    document.addEventListener('keydown', e => {
-      const t = e.target;
-      // Tabs
-      const tab = t.closest?.('[role="tab"]');
-      if (tab) {
-        const tabs = [...tab.closest('[role="tablist"]').querySelectorAll('[role="tab"]')], i = tabs.indexOf(tab);
-        const next = { ArrowRight: tabs[(i + 1) % tabs.length], ArrowLeft: tabs[(i - 1 + tabs.length) % tabs.length], Home: tabs[0], End: tabs[tabs.length - 1] }[e.key];
-        if (next) { e.preventDefault(); selectTab(next, true); return; }
-      }
-      // Menu button
-      const mb = t.closest?.('[aria-haspopup="menu"][aria-controls]');
-      if (mb && ['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(e.key)) { e.preventDefault(); openMenu(mb, e.key === 'ArrowUp'); return; }
-      const item = t.closest?.('[role="menuitem"]');
-      if (item) {
-        const m = item.closest('[role="menu"]'), items = [...m.querySelectorAll('[role="menuitem"]')], i = items.indexOf(item);
-        const next = { ArrowDown: items[(i + 1) % items.length], ArrowUp: items[(i - 1 + items.length) % items.length], Home: items[0], End: items[items.length - 1] }[e.key];
-        if (next) { e.preventDefault(); next.focus(); return; }
-        const b = document.querySelector(`[aria-controls="${m.id}"]`);
-        if (e.key === 'Escape' && b) { e.preventDefault(); closeMenu(b, true); return; }
-        if (e.key === 'Tab' && b) closeMenu(b, false);
-      }
-      // Dialog: Esc closes, Tab stays inside
-      const top = dialogStack[dialogStack.length - 1];
-      if (top && !top.scrim.classList.contains('hidden')) {
-        if (e.key === 'Escape') { e.preventDefault(); closeDialog(top.scrim.id); return; }
-        if (e.key === 'Tab') {
-          const f = [...top.scrim.querySelectorAll(FOCUSABLE)].filter(visible); if (!f.length) return;
-          const first = f[0], last = f[f.length - 1];
-          if (e.shiftKey && (document.activeElement === first || !top.scrim.contains(document.activeElement))) { e.preventDefault(); last.focus(); }
-          else if (!e.shiftKey && (document.activeElement === last || !top.scrim.contains(document.activeElement))) { e.preventDefault(); first.focus(); }
-        }
-      }
-    });
-
-
-    // Design-system swatches with contrast vs white / dark text
-    (function renderSwatches() {
-      const wrap = document.getElementById('swatches'); if (!wrap) return;
-      const lum = h => { const c=[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)/255).map(x=>x<=0.03928?x/12.92:((x+0.055)/1.055)**2.4); return 0.2126*c[0]+0.7152*c[1]+0.0722*c[2]; };
-      const ratio = (a,b) => { const [x,y]=[lum(a),lum(b)].sort((m,n)=>n-m); return (x+0.05)/(y+0.05); };
-      Object.entries(tokens).forEach(([name, scale]) => {
-        const row = document.createElement('div');
-        row.innerHTML = `<p class="font-medium mb-2">${name}</p><div class="flex flex-wrap gap-2"></div>`;
-        Object.entries(scale).forEach(([k, hex]) => {
-          const w = ratio(hex,'#ffffff'), d = ratio(hex,'#0f172a');
-          const c = document.createElement('div');
-          c.className = 'w-28 rounded-md p-2 text-xs';
-          c.style.background = hex; c.style.color = w >= d ? '#ffffff' : '#0f172a';
-          c.innerHTML = `<div class="font-semibold">${name}-${k}</div><div>${hex}</div><div>on white ${w.toFixed(1)} · on dark ${d.toFixed(1)}</div>`;
-          row.querySelector('div').appendChild(c);
-        });
-        wrap.appendChild(row);
-      });
-    })();
-    // Icon map preview
-    (function renderIcons() {
-      const grid = document.getElementById('icon-grid'); if (!grid) return;
-      const prefixes = [...new Set(Object.values(icons).map(n => n.split(':')[0]))];
-      document.getElementById('icon-set').textContent = '· ' + prefixes.join(', ') + (prefixes.length > 1 ? ' ⚠ mixed icon sets' : '');
-      grid.innerHTML = Object.entries(icons).map(([k, n]) =>
-        `<div class="border border-neutral-200 rounded-md p-3 text-center"><iconify-icon icon="${n}" width="24" class="text-neutral-700"></iconify-icon>
-         <div class="text-xs mt-1 font-medium">${k}</div><div class="text-[11px] text-neutral-500 break-all">${n}</div></div>`).join('');
-    })();
     // Component gallery — every mk-* component with copyable markup. Icons come from the project's
     // `icons` map (add/edit/delete/search/retry/empty) so the gallery never introduces a second set.
-    (function renderComponents() {
+    function renderComponentGallery() {
       const wrap = document.getElementById('component-gallery'); if (!wrap) return;
       const ic = (k, w = 20) => icons[k] ? `<iconify-icon icon="${icons[k]}" width="${w}" aria-hidden="true"></iconify-icon>` : '';
       const G = [
@@ -361,7 +249,7 @@
         ]],
         ['Overlays & feedback', [
           ['Confirm dialog (Esc closes)', `<button class="mk-btn mk-btn-danger" onclick="openDialog('g-dlg-wrap')">${ic('delete')}Delete order</button>
-<div class="relative h-64">
+<div class="mk-inline-host relative h-64">
 <div class="mk-scrim mk-inline" id="g-dlg-wrap">
   <div class="mk-modal" role="dialog" aria-modal="true" aria-labelledby="g-dlg">
     <h2 id="g-dlg" class="text-lg font-semibold mb-2">Delete PO-2611-0042?</h2>
@@ -412,7 +300,484 @@
         try { await navigator.clipboard.writeText(text); } catch {}
         b.textContent = 'Copied'; setTimeout(() => b.textContent = 'Copy', 1500);
       });
+    }
+
+  if (FRAME) {
+    /* ---------- Frame mode: the actual screens ---------- */
+    let curState = 'default';
+    function applyState(st) {
+      curState = st;
+      const scr = document.querySelector('.screen.active'); if (!scr) return;
+      const variants = scr.querySelectorAll('[data-state]');
+      if (variants.length) {
+        const has = [...variants].some(v => v.dataset.state === st);
+        variants.forEach(v => v.classList.toggle('show', v.dataset.state === (has ? st : 'default')));
+      }
+      // Visibility changed, so the shell's missing list must be recomputed.
+      requestAnimationFrame(renderPins);
+    }
+    window.showScreen = function (id) {
+      if (!byId(id)) return;
+      screens.forEach(s => s.classList.toggle('active', s.id === id));
+      applyState(curState);
+      window.scrollTo(0, 0);
+      if (location.hash !== '#' + id) history.replaceState(null, '', '#' + id);
+      parent.postMessage({ type: 'screen', id }, TARGET);
+    };
+    window.addEventListener('message', e => {
+      if (e.source !== window.parent || (!FILE && e.origin !== location.origin)) return;
+      const d = e.data || {};
+      if (d.type === 'go') showScreen(d.id);
+      if (d.type === 'state') applyState(d.value);
+      if (d.type === 'anno') document.body.classList.toggle('hide-anno', !d.value);
+      if (d.type === 'theme') applyTheme(d.value);
+      // live --c-* values (channels string) mirrored from the shell — realtime theme/design edits
+      if (d.type === 'theme-vars' && d.map) for (const [t, v] of Object.entries(d.map)) document.documentElement.style.setProperty('--c-' + t, v);
+    });
+    window.addEventListener('hashchange', () => showScreen(location.hash.slice(1)));
+
+    /* ---------- Component comments inside the frame ---------- */
+    const STABLE = /^(wf-|mk-)/;
+    const RUNTIME_CLASS = /^(pick|wf-pick|mk-pick|comp-hover|wf-comp-hover|mk-comp-hover)$/;
+    const stableClass = c => STABLE.test(c) && !RUNTIME_CLASS.test(c);
+    const runtimeData = n => n === 'data-wf-tab' || n === 'data-mk-tab';
+    let commentMode = false, pins = [], selectedIds = new Set(), hoverIds = new Set();
+    const active = () => document.querySelector('.screen.active');
+    function selectorFor(el, root) {
+      const parts = []; let node = el;
+      while (node && node !== root && node.nodeType === 1 && parts.length < 6) {
+        let part = node.tagName.toLowerCase();
+        const cls = [...node.classList].filter(stableClass);
+        if (cls.length) part += '.' + cls.map(c => CSS.escape(c)).join('.');
+        else if (node.id) part = '#' + CSS.escape(node.id);
+        parts.unshift(part); node = node.parentElement;
+      }
+      return parts.join(' > ');
+    }
+    /** A component's name comes from its field, never from typed or sample text. */
+    // Read only the designer's words: pins, annotation badges and other engine chrome inside a
+    // label must not leak into the comment ("Username 1" -> "Username").
+    const LABEL_STRIP = '.anno, .pin, .pin-tag, .mk-pin, .mk-pin-layer, [data-cid], [data-mcid], [data-engine], [aria-hidden="true"]';
+    function labelText(node) {
+      if (!node) return '';
+      const copy = node.cloneNode(true);
+      copy.querySelectorAll(LABEL_STRIP).forEach(n => n.remove());
+      return (copy.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    }
+
+    function fieldLabel(el) {
+      const doc = el.ownerDocument || document;
+      const clean = s => (s || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+      const aria = clean(el.getAttribute('aria-label'));
+      if (aria) return aria;
+      const refs = (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean);
+      if (refs.length) {
+        const text = clean(refs.map(id => labelText(doc.getElementById(id))).join(' '));
+        if (text) return text;
+      }
+      if (el.id) {
+        const lab = doc.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+        if (lab) { const t = labelText(lab); if (t) return t; }
+      }
+      const wrap = el.closest('label');
+      if (wrap) { const t = labelText(wrap); if (t) return t; }
+      const ph = clean(el.getAttribute('placeholder'));
+      if (ph) return ph;
+      let scope = el;
+      for (let i = 0; scope && i < 4; i++, scope = scope.parentElement) {
+        const lab = scope.parentElement?.querySelector(':scope > .wf-label, :scope > .mk-label');
+        if (lab) { const t = labelText(lab); if (t) return t; }
+      }
+      return '';
+    }
+    // Buttons, links and headings are named by the text the user sees; form fields are not
+    // (their visible text may be a typed value or sample data).
+    const VISIBLE_TEXT_SEL = 'button, a, [role="button"], [role="link"], h1, h2, h3, h4, h5, h6, [role="heading"], .wf-h1, .wf-h2, .wf-h3';
+    function componentLabel(el) {
+      const clean = s => (s || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+      if (el.matches?.(VISIBLE_TEXT_SEL)) {
+        const text = labelText(el);
+        if (text) return text;
+        return clean(el.getAttribute('aria-label'));
+      }
+      return fieldLabel(el);
+    }
+
+
+    function componentOf(el, root) {
+      if (!el || el === root) return null;
+      const data = {};
+      for (const a of el.attributes) if (a.name.startsWith('data-') && !a.name.startsWith('data-c') && a.name !== 'data-state' && !runtimeData(a.name)) data[a.name] = a.value;
+      const classes = [...el.classList].filter(stableClass).sort();
+      return {
+        tag: el.tagName.toLowerCase(),
+        id: el.id || null,
+        classes,
+        data,
+        label: componentLabel(el),
+        selector: selectorFor(el, root),
+      };
+    }
+    /** Same rule as the wireframe engine: id, unique data-*, unique class, then the CSS path.
+        The label only disambiguates duplicates; a gone id/data means missing. */
+    function resolveComponent(comp, root) {
+      if (!comp || !root) return null;
+      const labelMatches = el => {
+        const label = (comp.label || '').trim();
+        if (!label) return false;
+        try { return componentLabel(el).startsWith(label.slice(0, 24)); } catch { return false; }
+      };
+      if (comp.id) return root.querySelector('#' + CSS.escape(comp.id)) || null;
+      const entries = Object.entries(comp.data || {});
+      if (entries.length) {
+        const candidates = [...root.querySelectorAll(comp.tag || '*')].filter(el => entries.every(([k, v]) => el.getAttribute(k) === v));
+        if (candidates.length === 1) return candidates[0];
+        const named = candidates.filter(labelMatches);
+        return named.length === 1 ? named[0] : null;
+      }
+      if (comp.classes && comp.classes.length) {
+        const list = [...root.querySelectorAll((comp.tag || '*') + '.' + comp.classes.map(c => CSS.escape(c)).join('.'))];
+        if (list.length === 1) return list[0];
+        const named = list.filter(labelMatches);
+        if (named.length === 1) return named[0];
+        // Duplicated classes and no label match: fall through to the saved CSS path.
+      }
+      if (comp.selector) { try { return root.querySelector(comp.selector) || null; } catch { return null; } }
+      return null;
+    }
+    const compName = comp => comp.classes && comp.classes.length ? comp.classes.join('.') : comp.tag;
+    const chip = comp => !comp ? '' : `${compName(comp)}${comp.label && comp.label !== compName(comp) ? ' · ' + comp.label : ''}`;
+
+    function pinLayer() {
+      const screen = active(); if (!screen) return null;
+      let layer = screen.querySelector(':scope > .mk-pin-layer');
+      if (!layer) {
+        layer = document.createElement('div');
+        layer.className = 'mk-pin-layer';
+        layer.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:40';
+        if (getComputedStyle(screen).position === 'static') screen.style.position = 'relative';
+        screen.appendChild(layer);
+      }
+      return layer;
+    }
+    function paintMarks() {
+      const layer = document.querySelector('.screen.active .mk-pin-layer'); if (!layer) return;
+      layer.querySelectorAll('.mk-outline, .mk-dot').forEach(m => {
+        const ids = (m.dataset.ids || '').split(',').filter(Boolean);
+        m.classList.toggle('sel', ids.some(id => selectedIds.has(id)));
+        m.classList.toggle('hot', ids.some(id => hoverIds.has(id)));
+      });
+    }
+    /** One dashed outline per component; dots for legacy coordinate-only comments. */
+    function renderPins() {
+      const screen = active(); if (!screen) return;
+      const layer = pinLayer(); layer.innerHTML = '';
+      const missingIds = [];
+      const mine = pins.filter(p => p.screen === screen.id);
+      const groups = new Map();
+      mine.forEach((p, i) => {
+        if (!p.component) {
+          const dot = document.createElement('button');
+          dot.type = 'button';
+          dot.className = 'mk-dot' + (p.done ? ' done' : '') + (selectedIds.has(p.id) ? ' sel' : '');
+          dot.dataset.ids = p.id;
+          dot.style.left = (p.x ?? 50) + '%'; dot.style.top = (p.y ?? 50) + '%';
+          dot.title = `Comment ${i + 1} — no component · old pin position`;
+          dot.setAttribute('aria-label', dot.title);
+          dot.onclick = e => { e.stopPropagation(); parent.postMessage({ type: 'comment-group', ids: [p.id] }, TARGET); };
+          layer.appendChild(dot);
+          return;
+        }
+        const el = resolveComponent(p.component, screen);
+        const r = el && el.getBoundingClientRect();
+        if (!el || r.width === 0 || r.height === 0) { missingIds.push(p.id); return; }
+        if (!groups.has(el)) groups.set(el, { el, pins: [], done: true });
+        const g = groups.get(el); g.pins.push({ ...p, n: i + 1 }); g.done = g.done && p.done;
+      });
+      groups.forEach(g => {
+        const sr = screen.getBoundingClientRect(), r = g.el.getBoundingClientRect();
+        if (!sr.width || !sr.height || !r.width || !r.height) return;
+        // px inside the screen's padding box, divided by any zoom, so the outline fits the component exactly
+        const k = sr.width / (screen.offsetWidth || sr.width);
+        const o = document.createElement('button');
+        o.type = 'button';
+        const ids = g.pins.map(p => p.id);
+        o.className = 'mk-outline ' + (g.done ? 'done' : 'open') +
+          (ids.some(id => selectedIds.has(id)) ? ' sel' : '') +
+          (ids.some(id => hoverIds.has(id)) ? ' hot' : '');
+        o.dataset.ids = ids.join(',');
+        o.setAttribute('tabindex', '0');
+        o.style.left = ((r.left - sr.left) / k - screen.clientLeft + screen.scrollLeft) + 'px';
+        o.style.top = ((r.top - sr.top) / k - screen.clientTop + screen.scrollTop) + 'px';
+        o.style.width = (r.width / k) + 'px';
+        o.style.height = (r.height / k) + 'px';
+        const nums = g.pins.map(p => p.n).join(', ');
+        o.title = `Comment${ids.length > 1 ? 's' : ''} ${nums}${g.pins[0].component ? ' on ' + chip(g.pins[0].component) : ''}`;
+        o.setAttribute('aria-label', o.title);
+        o.onclick = e => {
+          e.stopPropagation();
+          if (commentMode) {
+            const er = g.el.getBoundingClientRect();
+            parent.postMessage({
+              type: 'comment-add', screen: screen.id, component: componentOf(g.el, screen),
+              x: +(((er.left + er.width / 2) - sr.left) / sr.width * 100).toFixed(1),
+              y: +(((er.top + er.height / 2) - sr.top) / sr.height * 100).toFixed(1),
+            }, TARGET);
+          } else parent.postMessage({ type: 'comment-group', ids }, TARGET);
+        };
+        layer.appendChild(o);
+      });
+      // The shell cannot read this frame's DOM (file:// iframes are cross-origin), so the
+      // authoritative missing list comes from here, where the rendered elements are.
+      parent.postMessage({ type: 'pins-missing', ids: missingIds }, TARGET);
+    }
+    document.addEventListener('mousemove', e => {
+      if (!commentMode) return;
+      const screen = active(); if (!screen) return;
+      screen.querySelectorAll('.mk-comp-hover').forEach(el => el.classList.remove('mk-comp-hover'));
+      const t = e.target;
+      if (t && t !== screen && !t.closest('.mk-outline, .mk-dot')) t.classList.add('mk-comp-hover');
+    }, true);
+    document.addEventListener('click', e => {
+      if (!commentMode) return;
+      const screen = active(); if (!screen) return;
+      if (e.target.closest('.mk-outline, .mk-dot')) return;
+      e.preventDefault(); e.stopPropagation();
+      const sr = screen.getBoundingClientRect();
+      const comp = componentOf(e.target, screen);
+      screen.querySelectorAll('.mk-comp-hover').forEach(el => el.classList.remove('mk-comp-hover'));
+      parent.postMessage({
+        type: 'comment-add', screen: screen.id, component: comp,
+        x: +(((e.clientX - sr.left) / sr.width) * 100).toFixed(1),
+        y: +(((e.clientY - sr.top) / sr.height) * 100).toFixed(1),
+      }, TARGET);
+    }, true);
+    window.addEventListener('message', e => {
+      if (e.source !== window.parent || (!FILE && e.origin !== location.origin)) return;
+      const d = e.data || {};
+      if (d.type === 'comment-mode') {
+        commentMode = Boolean(d.value);
+        document.body.classList.toggle('is-commenting', commentMode);
+        if (!commentMode) clearPick();
+      }
+      if (d.type === 'pins') { pins = d.list || []; renderPins(); renderPick(); }
+      if (d.type === 'select') { selectedIds = new Set(d.ids || []); paintMarks(); }
+      if (d.type === 'highlight') { hoverIds = new Set(d.ids || []); paintMarks(); }
+      if (d.type === 'reveal') {
+        const id = (d.ids || [])[0];
+        [...document.querySelectorAll('.screen.active .mk-outline, .screen.active .mk-dot')]
+          .find(m => (m.dataset.ids || '').split(',').includes(id))?.scrollIntoView({ block: 'center' });
+      }
+      if (d.type === 'pick-move') movePick(d.dir || 1);
+      if (d.type === 'pick-enter' && pickEl) commentOn(pickEl);
+    });
+    const _showScreen = window.showScreen;
+    window.showScreen = function (id) { _showScreen(id); clearPick(); requestAnimationFrame(renderPins); };
+    window.addEventListener('resize', () => renderPins());
+    // Redraw once fonts and images settle so the first outlines are measured on the final layout.
+    if (document.fonts?.ready) document.fonts.ready.then(() => requestAnimationFrame(renderPins));
+    window.addEventListener('load', () => requestAnimationFrame(renderPins));
+    // A component can become hidden without any click (a state variant, a style edit): re-evaluate
+    // pins after class/style changes so the shell's missing counter follows the page.
+    let pinRaf = 0;
+    const schedulePins = () => { if (pinRaf) return; pinRaf = requestAnimationFrame(() => { pinRaf = 0; renderPins(); }); };
+    new MutationObserver(list => {
+      if (list.some(m => !(m.target instanceof Element) || !m.target.closest('.mk-pin-layer'))) schedulePins();
+    }).observe(document.body, { attributes: true, attributeFilter: ['style', 'class', 'hidden'], subtree: true });
+
+    /* Keyboard pick: Tab walks the commentable components and Enter attaches a comment,
+       matching the hint in the shell. */
+    let pickEl = null;
+    function pickable() {
+      const screen = active(); if (!screen) return [];
+      return [...screen.querySelectorAll('*')].filter(el => {
+        if (el === screen || el.closest('.mk-outline, .mk-dot') || el.matches('script,style,template')) return false;
+        const stable = [...el.classList].some(c => STABLE.test(c));
+        const data = [...el.attributes].some(a => a.name.startsWith('data-') && !a.name.startsWith('data-c') && a.name !== 'data-state');
+        if (!el.id && !stable && !data) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      });
+    }
+    function clearPick() {
+      if (!pickEl) return;
+      if (pickEl.hasAttribute('data-mk-tab')) {
+        const prev = pickEl.getAttribute('data-mk-tab');
+        if (prev === '') pickEl.removeAttribute('tabindex');
+        else pickEl.setAttribute('tabindex', prev);
+        pickEl.removeAttribute('data-mk-tab');
+      }
+      pickEl.classList.remove('mk-pick');
+      pickEl = null;
+    }
+    function setPick(el) {
+      if (pickEl === el) return;
+      clearPick();
+      pickEl = el;
+      if (!el.hasAttribute('data-mk-tab')) {
+        el.setAttribute('data-mk-tab', el.getAttribute('tabindex') ?? '');
+        el.setAttribute('tabindex', '-1');
+      }
+      el.classList.add('mk-pick');
+      el.focus({ preventScroll: true });
+      el.scrollIntoView({ block: 'center', inline: 'center' });
+      renderPick();
+    }
+    function movePick(dir) {
+      const list = pickable(); if (!list.length) return;
+      let i = list.indexOf(pickEl);
+      i = i < 0 ? (dir > 0 ? 0 : list.length - 1) : (i + dir + list.length) % list.length;
+      setPick(list[i]);
+    }
+    function renderPick() { if (pickEl && !pickEl.isConnected) clearPick(); }
+    function commentOn(el) {
+      const screen = active(); if (!screen) return;
+      const sr = screen.getBoundingClientRect(), er = el.getBoundingClientRect();
+      parent.postMessage({
+        type: 'comment-add', screen: screen.id, component: componentOf(el, screen),
+        x: +(((er.left + er.width / 2) - sr.left) / sr.width * 100).toFixed(1),
+        y: +(((er.top + er.height / 2) - sr.top) / sr.height * 100).toFixed(1),
+      }, '*');
+    }
+
+    /* ---------- Keyboard & ARIA behavior (WAI-ARIA authoring patterns) ---------- */
+    const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+    const visible = el => !!(el && el.offsetParent !== null);
+    // Tabs: roving tabindex, selection follows focus
+    function selectTab(tab, focus) {
+      const list = tab.closest('[role="tablist"]'); if (!list) return;
+      list.querySelectorAll('[role="tab"]').forEach(t => {
+        const on = t === tab;
+        t.setAttribute('aria-selected', String(on)); t.tabIndex = on ? 0 : -1;
+        const panel = t.getAttribute('aria-controls') && document.getElementById(t.getAttribute('aria-controls'));
+        if (panel) panel.hidden = !on;
+      });
+      if (focus) tab.focus();
+    }
+    // Runs after the gallery renders (see bottom) so every tablist / menu on the page is initialised
+    function initWidgets() {
+      document.querySelectorAll('[role="tablist"]').forEach(list => {
+        const sel = list.querySelector('[role="tab"][aria-selected="true"]') || list.querySelector('[role="tab"]');
+        if (sel) selectTab(sel, false);
+      });
+      document.querySelectorAll('[aria-haspopup="menu"][aria-controls]').forEach(b => { b.setAttribute('aria-expanded', 'false'); const m = menuOf(b); if (m) m.hidden = true; });
+    }
+    // Dialogs: openDialog / closeDialog on a .mk-scrim (or any element) holding [role=dialog]
+    const dialogStack = [];
+    window.openDialog = function (id) {
+      const scrim = document.getElementById(id); if (!scrim) return;
+      dialogStack.push({ scrim, opener: document.activeElement });
+      scrim.classList.remove('hidden'); scrim.hidden = false;
+      const dlg = scrim.matches('[role="dialog"]') ? scrim : scrim.querySelector('[role="dialog"]') || scrim;
+      const target = dlg.querySelector('[autofocus]') || [...dlg.querySelectorAll(FOCUSABLE)].find(visible);
+      (target || dlg).focus();
+    };
+    window.closeDialog = function (id) {
+      const i = id ? dialogStack.findIndex(d => d.scrim.id === id) : dialogStack.length - 1;
+      if (i < 0) { document.getElementById(id)?.classList.add('hidden'); return; } // shown statically, never opened
+      const [{ scrim, opener }] = dialogStack.splice(i, 1);
+      scrim.classList.add('hidden');
+      if (opener && document.contains(opener)) opener.focus();
+    };
+    // Menus: button[aria-haspopup=menu][aria-controls] + [role=menu] > [role=menuitem]
+    function menuOf(btn) { return document.getElementById(btn.getAttribute('aria-controls')); }
+    function openMenu(btn, last) {
+      const m = menuOf(btn); if (!m) return;
+      m.hidden = false; btn.setAttribute('aria-expanded', 'true');
+      const items = [...m.querySelectorAll('[role="menuitem"]')]; (last ? items[items.length - 1] : items[0])?.focus();
+    }
+    function closeMenu(btn, refocus) {
+      const m = menuOf(btn); if (!m) return;
+      m.hidden = true; btn.setAttribute('aria-expanded', 'false'); if (refocus) btn.focus();
+    }
+    document.addEventListener('click', e => {
+      const t = e.target;
+      const tab = t.closest('[role="tab"]'); if (tab) selectTab(tab, false);
+      const sw = t.closest('[role="switch"]'); if (sw && !sw.disabled) sw.setAttribute('aria-checked', String(sw.getAttribute('aria-checked') !== 'true'));
+      const chip = t.closest('.mk-chip[aria-pressed]');
+      if (chip) {
+        const group = chip.closest('[data-select="single"]');
+        if (group) group.querySelectorAll('.mk-chip[aria-pressed]').forEach(c => c.setAttribute('aria-pressed', String(c === chip)));
+        else chip.setAttribute('aria-pressed', String(chip.getAttribute('aria-pressed') !== 'true'));
+      }
+      const mb = t.closest('[aria-haspopup="menu"][aria-controls]');
+      document.querySelectorAll('[aria-haspopup="menu"][aria-expanded="true"]').forEach(b => { if (b !== mb) closeMenu(b, false); });
+      if (mb) mb.getAttribute('aria-expanded') === 'true' ? closeMenu(mb, false) : openMenu(mb, false);
+      else if (t.closest('[role="menuitem"]')) { const m = t.closest('[role="menu"]'); const b = m && document.querySelector(`[aria-controls="${m.id}"]`); if (b) closeMenu(b, true); }
+    });
+    document.addEventListener('keydown', e => {
+      const t = e.target;
+      if (e.key === 'Escape' && !commentMode && selectedIds.size) {
+        parent.postMessage({ type: 'clear-selection' }, TARGET);
+        return;
+      }
+      if (commentMode && (e.key === 'Tab' || (e.key === 'Enter' && pickEl))) {
+        e.preventDefault(); e.stopPropagation();
+        if (e.key === 'Tab') movePick(e.shiftKey ? -1 : 1); else commentOn(pickEl);
+        return;
+      }
+      // Tabs
+      const tab = t.closest?.('[role="tab"]');
+      if (tab) {
+        const tabs = [...tab.closest('[role="tablist"]').querySelectorAll('[role="tab"]')], i = tabs.indexOf(tab);
+        const next = { ArrowRight: tabs[(i + 1) % tabs.length], ArrowLeft: tabs[(i - 1 + tabs.length) % tabs.length], Home: tabs[0], End: tabs[tabs.length - 1] }[e.key];
+        if (next) { e.preventDefault(); selectTab(next, true); return; }
+      }
+      // Menu button
+      const mb = t.closest?.('[aria-haspopup="menu"][aria-controls]');
+      if (mb && ['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(e.key)) { e.preventDefault(); openMenu(mb, e.key === 'ArrowUp'); return; }
+      const item = t.closest?.('[role="menuitem"]');
+      if (item) {
+        const m = item.closest('[role="menu"]'), items = [...m.querySelectorAll('[role="menuitem"]')], i = items.indexOf(item);
+        const next = { ArrowDown: items[(i + 1) % items.length], ArrowUp: items[(i - 1 + items.length) % items.length], Home: items[0], End: items[items.length - 1] }[e.key];
+        if (next) { e.preventDefault(); next.focus(); return; }
+        const b = document.querySelector(`[aria-controls="${m.id}"]`);
+        if (e.key === 'Escape' && b) { e.preventDefault(); closeMenu(b, true); return; }
+        if (e.key === 'Tab' && b) closeMenu(b, false);
+      }
+      // Dialog: Esc closes, Tab stays inside
+      const top = dialogStack[dialogStack.length - 1];
+      if (top && !top.scrim.classList.contains('hidden')) {
+        if (e.key === 'Escape') { e.preventDefault(); closeDialog(top.scrim.id); return; }
+        if (e.key === 'Tab') {
+          const f = [...top.scrim.querySelectorAll(FOCUSABLE)].filter(visible); if (!f.length) return;
+          const first = f[0], last = f[f.length - 1];
+          if (e.shiftKey && (document.activeElement === first || !top.scrim.contains(document.activeElement))) { e.preventDefault(); last.focus(); }
+          else if (!e.shiftKey && (document.activeElement === last || !top.scrim.contains(document.activeElement))) { e.preventDefault(); first.focus(); }
+        }
+      }
+    });
+
+
+    // Design-system swatches with contrast vs white / dark text
+    (function renderSwatches() {
+      const wrap = document.getElementById('swatches'); if (!wrap) return;
+      const lum = h => { const c=[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)/255).map(x=>x<=0.03928?x/12.92:((x+0.055)/1.055)**2.4); return 0.2126*c[0]+0.7152*c[1]+0.0722*c[2]; };
+      const ratio = (a,b) => { const [x,y]=[lum(a),lum(b)].sort((m,n)=>n-m); return (x+0.05)/(y+0.05); };
+      Object.entries(tokens).forEach(([name, scale]) => {
+        const row = document.createElement('div');
+        row.innerHTML = `<p class="font-medium mb-2">${name}</p><div class="flex flex-wrap gap-2"></div>`;
+        Object.entries(scale).forEach(([k, hex]) => {
+          const w = ratio(hex,'#ffffff'), d = ratio(hex,'#0f172a');
+          const c = document.createElement('div');
+          c.className = 'w-28 rounded-md p-2 text-xs';
+          c.style.background = hex; c.style.color = w >= d ? '#ffffff' : '#0f172a';
+          c.innerHTML = `<div class="font-semibold">${name}-${k}</div><div>${hex}</div><div>on white ${w.toFixed(1)} · on dark ${d.toFixed(1)}</div>`;
+          row.querySelector('div').appendChild(c);
+        });
+        wrap.appendChild(row);
+      });
     })();
+    // Icon map preview
+    (function renderIcons() {
+      const grid = document.getElementById('icon-grid'); if (!grid) return;
+      const prefixes = [...new Set(Object.values(icons).map(n => n.split(':')[0]))];
+      document.getElementById('icon-set').textContent = '· ' + prefixes.join(', ') + (prefixes.length > 1 ? ' ⚠ mixed icon sets' : '');
+      grid.innerHTML = Object.entries(icons).map(([k, n]) =>
+        `<div class="border border-neutral-200 rounded-md p-3 text-center"><iconify-icon icon="${n}" width="24" class="text-neutral-700"></iconify-icon>
+         <div class="text-xs mt-1 font-medium">${k}</div><div class="text-[11px] text-neutral-500 break-all">${n}</div></div>`).join('');
+    })();
+    renderComponentGallery();
     initWidgets();
     showScreen(firstId());
   } else {
@@ -455,18 +820,192 @@
       $('n-hint').querySelector('p:last-child').textContent = hint;
     }
     function sync(id) {
-      current = id; sel.value = id; renderNotes(id); setViewport(null, false);
+      current = id; missingIds = new Set(); selectedIds = new Set(); sel.value = id; renderNotes(id); setViewport(null, false); renderComments();
       if (location.hash !== '#' + id) history.replaceState(null, '', '#' + id);
     }
-    window.showScreen = function (id) { if (!byId(id)) return; sync(id); frame.contentWindow?.postMessage({ type: 'go', id }, '*'); };
+    window.showScreen = function (id) { if (!byId(id)) return; sync(id); frame.contentWindow?.postMessage({ type: 'go', id }, TARGET); postPins(); };
     window.step = d => showScreen(ids[(ids.indexOf(current) + d + ids.length) % ids.length]);
 
-    window.addEventListener('message', e => { const d = e.data || {}; if (d.type === 'screen' && d.id !== current && byId(d.id)) sync(d.id); });
+    /* ---------- Comments: same system as the wireframe, stored per mock path ---------- */
+    const CKEY = 'mk-feedback:' + location.pathname;
+    let comments = [];
+    try { comments = JSON.parse(localStorage.getItem(CKEY) || '[]'); } catch { comments = []; }
+    let commentMode = false, mcFilter = 'open';
+    const TYPES = ['Fix', 'Question', 'Add'];
+    let selectedIds = new Set();
+    const saveComments = () => {
+      try { localStorage.setItem(CKEY, JSON.stringify(comments)); } catch {}
+      const open = comments.filter(c => !c.done).length;
+      $('c-count').textContent = `(${open})`;
+      $('c-count-m').textContent = `(${open})`;
+    };
+    const forScreen = id => comments.filter(c => c.key === 'screen:' + id);
+    const escHtml = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+    const compName = comp => comp.classes && comp.classes.length ? comp.classes.join('.') : comp.tag;
+    const chipOf = comp => !comp ? '' : `${compName(comp)}${comp.label && comp.label !== compName(comp) ? ' · ' + comp.label : ''}`;
+    const fmtAt = iso => {
+      const d = new Date(iso); if (Number.isNaN(d.getTime())) return '';
+      const mon = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getMonth()];
+      return `${d.getDate()} ${mon} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
+    };
+    // Missing is decided by the frame, which sees the rendered elements (the shell cannot read a
+    // file:// iframe's DOM). These ids arrive in a 'pins-missing' message.
+    let missingIds = new Set();
+    function paintCards() {
+      $('c-list').querySelectorAll('[data-mcid]').forEach(el => el.classList.toggle('sel', selectedIds.has(el.dataset.mcid)));
+    }
+    function postSelect() {
+      frame.contentWindow?.postMessage({ type: 'select', ids: [...selectedIds] }, TARGET);
+      paintCards();
+    }
+    function renderComments() {
+      const all = current ? forScreen(current) : [];
+      const list = all.filter(c => mcFilter === 'all' ? true : mcFilter === 'done' ? c.done : !c.done);
+      const open = all.filter(c => !c.done).length;
+      $('c-count-line').textContent = `${all.length} comment${all.length === 1 ? '' : 's'} · ${open} open`;
+      all.forEach(c => { c.missing = Boolean(c.component) && missingIds.has(c.id); });
+      const miss = all.filter(c => c.missing).length;
+      $('c-missing').classList.toggle('hidden', miss === 0);
+      $('c-missing').textContent = miss === 1 ? '1 comment cannot find its component' : `${miss} comments cannot find their components`;
+      const warn = $('c-warning');
+      if (warn) { warn.classList.toggle('hidden', miss === 0); warn.textContent = miss === 1 ? '⚠ 1 comment cannot find its component' : `⚠ ${miss} comments cannot find their components`; }
+      $('c-list').innerHTML = list.length ? list.map((c, i) => {
+        const missing = c.missing;
+        const comp = c.component;
+        return `<div class="c-card${missing ? ' lost' : ''}${c.done ? ' done' : ''}${selectedIds.has(c.id) ? ' sel' : ''}" data-mcid="${c.id}">
+          ${!comp ? '<p class="c-nowhere">No component · old pin position</p>' : ''}
+          <div class="c-top"><span class="c-pin-no">${i + 1}</span><span class="c-tag ${c.type.toLowerCase()}">${escHtml(c.type)}</span>
+            <span class="c-who">${escHtml(c.frame || 'screen')}</span>
+            <time class="c-time" datetime="${escHtml(c.at || '')}">${escHtml(fmtAt(c.at))}</time></div>
+          ${comp ? `<span class="c-anchor" data-mcomp><b>${escHtml(comp.classes && comp.classes.length ? comp.classes.join('.') : comp.tag)}</b>${comp.label ? ` · ${escHtml(comp.label)}` : ''}${comp.id ? ` <span class="c-id">#${escHtml(comp.id)}</span>` : ''}</span>` : ''}
+          ${missing ? `<p class="c-warn" role="status">⚠ <span><b>Can't find this component</b> — it may have been renamed or removed. The comment is kept.</span></p>` : ''}
+          <div class="c-actions">
+            <select data-mc="type">${[...new Set([...TYPES, c.type])].map(t => `<option ${t === c.type ? 'selected' : ''}>${escHtml(t)}</option>`).join('')}</select>
+            <label><input type="checkbox" data-mc="done" ${c.done ? 'checked' : ''}> Mark done</label>
+            <button type="button" data-mc="open">Open</button>
+            <button type="button" data-mc="copy">Copy text</button>
+            <button type="button" data-mc="del" class="del" aria-label="Delete comment">Delete</button></div>
+          <textarea data-mc="text" rows="3" placeholder="What should change and how">${escHtml(c.text)}</textarea>
+        </div>`;
+      }).join('') : '<p class="text-xs text-muted">No comments yet</p>';
+      $('c-list').querySelectorAll('[data-mcid]').forEach(el => {
+        const c = comments.find(x => x.id === el.dataset.mcid);
+        el.addEventListener('mouseenter', () => frame.contentWindow?.postMessage({ type: 'highlight', ids: [c.id] }, TARGET));
+        el.addEventListener('mouseleave', () => frame.contentWindow?.postMessage({ type: 'highlight', ids: [] }, TARGET));
+        el.addEventListener('focusin', () => { selectedIds = new Set([c.id]); postSelect(); });
+        el.querySelector('[data-mc=text]').oninput = e => { c.text = e.target.value; saveComments(); };
+        el.querySelector('[data-mc=type]').onchange = e => { c.type = e.target.value; saveComments(); };
+        el.querySelector('[data-mc=done]').onchange = e => { c.done = e.target.checked; saveComments(); renderComments(); postPins(); };
+        el.querySelector('[data-mc=del]').onclick = () => { comments = comments.filter(x => x.id !== c.id); selectedIds.delete(c.id); saveComments(); renderComments(); postPins(); };
+        el.querySelector('[data-mc=copy]').onclick = async e => {
+          try { await navigator.clipboard.writeText(c.text); } catch {}
+          const b = e.currentTarget; b.textContent = 'Copied'; setTimeout(() => b.textContent = 'Copy text', 1200);
+        };
+        el.querySelector('[data-mc=open]').onclick = () => {
+          selectedIds = new Set([c.id]); postSelect();
+          frame.contentWindow?.postMessage({ type: 'reveal', ids: [c.id] }, TARGET);
+          el.querySelector('textarea')?.focus();
+        };
+      });
+    }
+    function postPins() {
+      if (!frame.contentWindow) return;
+      frame.contentWindow.postMessage({
+        type: 'pins',
+        list: current ? forScreen(current).map(c => ({ id: c.id, x: c.x, y: c.y, component: c.component, done: c.done, screen: current })) : [],
+      }, TARGET);
+      frame.contentWindow.postMessage({ type: 'select', ids: [...selectedIds] }, TARGET);
+    }
+    function addComment(d) {
+      const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      comments.push({ id, key: 'screen:' + d.screen, frame: 'screen', x: d.x, y: d.y, component: d.component, type: 'Fix', text: '', done: false, at: new Date().toISOString() });
+      selectedIds = new Set([id]);
+      saveComments(); renderComments(); postPins();
+      setTimeout(() => cardFor(id)?.querySelector('textarea')?.focus(), 0);
+    }
+    function exportComments() {
+      const openN = comments.filter(c => !c.done).length;
+      const now = new Date();
+      const appName = (document.title.split('—')[0] || document.getElementById('app-title').textContent || 'App').trim();
+      let md = `# Mockup feedback — ${appName} — ${now.toISOString()}\n> ${openN} open items · ${comments.length} total\n`;
+      const keys = [...new Set(comments.map(c => c.key))];
+      keys.forEach(k => {
+        const id = k.slice(7);
+        const base = id.replace(/:mock$/, '');
+        const title = byId(id)?.dataset.title || '(screen removed)';
+        md += `\n## [${base}:mock] ${title}\n`;
+        forScreen(id).forEach((c, i) => {
+          const comp = c.component ? ` · component ${chipOf(c.component)}${c.missing ? " (Can't find this component)" : ''}` : '';
+          md += `${i + 1}. ${c.done ? '✅ ' : ''}**${c.type}**${comp} — ${(c.text || '(no details)').trim().replace(/\n+/g, ' ')}\n`;
+        });
+      });
+      if (!comments.length) md += '\n(no comments yet)\n';
+      return md;
+    }
+    document.addEventListener('click', e => {
+      const f = e.target.closest('[data-mcf]');
+      if (!f) return;
+      mcFilter = f.dataset.mcf;
+      document.querySelectorAll('[data-mcf]').forEach(b => b.setAttribute('aria-pressed', String(b === f)));
+      renderComments();
+    });
+    $('c-sheet-toggle').onclick = () => {
+      const open = document.body.classList.toggle('c-sheet-open');
+      $('c-sheet-toggle').setAttribute('aria-pressed', String(open));
+    };
+    $('c-mode').onclick = () => {
+      commentMode = !commentMode;
+      $('c-mode').setAttribute('aria-pressed', String(commentMode));
+      $('c-hint').classList.toggle('hidden', !commentMode);
+      frame.contentWindow?.postMessage({ type: 'comment-mode', value: commentMode }, TARGET);
+      // Move the keyboard into the screen so Tab reaches components, not the toolbar.
+      if (commentMode) frame.focus();
+    };
+    // Tab/Enter pressed while the toolbar still has focus go to the frame's pick handler.
+    document.addEventListener('keydown', e => {
+      if (!commentMode || e.target.closest('select,input,textarea,#c-panel')) return;
+      if (e.key === 'Tab') { e.preventDefault(); frame.contentWindow?.postMessage({ type: 'pick-move', dir: e.shiftKey ? -1 : 1 }, TARGET); }
+    });
+    $('c-export').onclick = () => { $('c-export-text').value = exportComments(); $('c-export-dialog').showModal(); };
+    $('c-close-export').onclick = () => $('c-export-dialog').close();
+    $('c-copy').onclick = async () => {
+      const t = $('c-export-text');
+      try { await navigator.clipboard.writeText(t.value); } catch { t.select(); document.execCommand('copy'); }
+      $('c-copy').textContent = 'Copied'; setTimeout(() => $('c-copy').textContent = 'Copy text', 1200);
+    };
+    $('c-download').onclick = () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([$('c-export-text').value], { type: 'text/markdown' }));
+      a.download = 'mockup-feedback.md'; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    };
+    $('c-clear-done').onclick = () => { comments = comments.filter(c => !c.done); saveComments(); renderComments(); postPins(); $('c-export-text').value = exportComments(); };
+
+    window.addEventListener('message', e => {
+      if (e.source !== frame.contentWindow || (!FILE && e.origin !== location.origin)) return;
+      const d = e.data || {};
+      if (d.type === 'screen' && d.id !== current && byId(d.id)) { sync(d.id); postPins(); }
+      if (d.type === 'comment-add') addComment(d);
+      if (d.type === 'comment-focus') cardFor(d.id)?.querySelector('textarea')?.focus();
+      if (d.type === 'comment-group') {
+        selectedIds = new Set(d.ids || []); postSelect();
+        const first = (d.ids || [])[0];
+        if (first) cardFor(first)?.scrollIntoView({ block: 'center' });
+      }
+      if (d.type === 'clear-selection') { selectedIds = new Set(); postSelect(); }
+      if (d.type === 'pins-missing') {
+        const next = new Set(d.ids || []);
+        const changed = next.size !== missingIds.size || [...next].some(id => !missingIds.has(id));
+        if (changed) { missingIds = next; renderComments(); }
+      }
+    });
     frame.addEventListener('load', () => {
-      frame.contentWindow.postMessage({ type: 'state', value: $('state-select').value }, '*');
-      frame.contentWindow.postMessage({ type: 'anno', value: $('anno-toggle').checked }, '*');
-      frame.contentWindow.postMessage({ type: 'theme', value: themeSel.value }, '*');
-      frame.contentWindow.postMessage({ type: 'go', id: current }, '*');
+      frame.contentWindow.postMessage({ type: 'state', value: $('state-select').value }, TARGET);
+      frame.contentWindow.postMessage({ type: 'anno', value: $('anno-toggle').checked }, TARGET);
+      frame.contentWindow.postMessage({ type: 'theme', value: themeSel.value }, TARGET);
+      frame.contentWindow.postMessage({ type: 'go', id: current }, TARGET);
+      frame.contentWindow.postMessage({ type: 'comment-mode', value: commentMode }, TARGET);
+      postPins();
     });
     sel.onchange = () => showScreen(sel.value);
     document.querySelectorAll('[data-vp]').forEach(b => b.onclick = () => setViewport(b.dataset.vp, true));
@@ -474,7 +1013,7 @@
     const themeSel = $('theme-select');
     Object.keys(THEMES).forEach(n => { const o = document.createElement('option'); o.value = n; o.textContent = n; themeSel.appendChild(o); });
     themeSel.value = storedTheme();
-    themeSel.onchange = () => { applyTheme(themeSel.value); frame.contentWindow?.postMessage({ type: 'theme', value: themeSel.value }, '*'); };
+    themeSel.onchange = () => { applyTheme(themeSel.value); frame.contentWindow?.postMessage({ type: 'theme', value: themeSel.value }, TARGET); };
     // Realtime bridge: any --c-* change on the shell document (theme picker, live design-tool
     // edits on :root) is mirrored into the frame — CSS does not cross the iframe boundary.
     let varRaf = 0;
@@ -485,21 +1024,30 @@
         const cs = getComputedStyle(document.documentElement);
         const map = {};
         for (const t of TOKEN_KEYS) { const v = cs.getPropertyValue('--c-' + t).trim(); if (v) map[t] = v; }
-        frame.contentWindow?.postMessage({ type: 'theme-vars', map }, '*');
+        frame.contentWindow?.postMessage({ type: 'theme-vars', map }, TARGET);
       });
     };
     new MutationObserver(postVars).observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
     const defaultsEl = document.getElementById('theme-defaults');
     if (defaultsEl) new MutationObserver(postVars).observe(defaultsEl, { characterData: true, childList: true, subtree: true });
     postVars();
-    $('state-select').onchange = e => frame.contentWindow.postMessage({ type: 'state', value: e.target.value }, '*');
-    $('anno-toggle').onchange = e => frame.contentWindow.postMessage({ type: 'anno', value: e.target.checked }, '*');
+    $('state-select').onchange = e => frame.contentWindow.postMessage({ type: 'state', value: e.target.value }, TARGET);
+    $('anno-toggle').onchange = e => frame.contentWindow.postMessage({ type: 'anno', value: e.target.checked }, TARGET);
     $('notes-toggle').onchange = e => shell.classList.toggle('no-notes', !e.target.checked);
     $('tb-toggle').onclick = () => { const c = tb.classList.toggle('collapsed'); $('tb-toggle').textContent = c ? '▸' : '▾'; $('tb-toggle').setAttribute('aria-expanded', String(!c)); };
-    document.addEventListener('keydown', e => { if (e.target.closest('select,input')) return; if (e.key === 'ArrowRight') step(1); if (e.key === 'ArrowLeft') step(-1); });
+    document.addEventListener('keydown', e => {
+      if (e.target.closest('select,input,textarea')) return;
+      if (e.key === 'ArrowRight') step(1);
+      if (e.key === 'ArrowLeft') step(-1);
+      if (e.key === 'c' || e.key === 'C') $('c-mode').click();
+      if (e.key === 'Escape' && commentMode) $('c-mode').click();
+      else if (e.key === 'Escape' && selectedIds.size) { selectedIds = new Set(); postSelect(); }
+    });
 
+    renderComponentGallery();
     const start = firstId();
     sync(start);
+    saveComments();
     frame.src = location.pathname.split('/').pop() + '?frame=1#' + start;
     setTbh();
   }

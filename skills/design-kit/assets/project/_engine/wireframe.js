@@ -15,33 +15,36 @@
 
   /* ---------- 1. Skeleton (toolbar, views, dialog) ---------- */
   const SKELETON = `
-<div id="tb" class="sticky top-0 z-50 bg-slate-800 text-slate-100 text-sm">
-  <div class="flex flex-wrap items-center gap-2 px-4 py-2">
-    <span id="tb-title" class="font-semibold mr-2"></span>
-    <button data-act="overview">Overview</button>
-    <button data-act="diagrams">Diagrams</button>
-    <button data-act="components" title="Wireframe component kit — copy markup into screens">Components</button>
-    <select id="screen-select" class="bg-slate-700 rounded px-2 py-1" aria-label="Select screen"></select>
-    <button data-act="prev" aria-label="Previous screen">◀</button>
-    <button data-act="next" aria-label="Next screen">▶</button>
-    <span class="w-px h-5 bg-slate-600 mx-1"></span>
-    <button id="c-mode" aria-pressed="false" title="Pin comments: click on the wireframe (C)">💬 Comments</button>
-    <button data-act="export" title="Export comments as markdown">Export (<span id="c-count">0</span>)</button>
-    <span id="c-warn" class="text-amber-300 text-xs hidden">Can't save in this browser — export before closing the page</span>
-    <span id="dev-ctl" class="flex items-center ml-2" role="group" aria-label="Device filter (D)">
-      <button class="seg" data-dev="all">All</button><button class="seg" data-dev="desktop">Desktop</button><button class="seg" data-dev="tablet">Tablet</button><button class="seg" data-dev="mobile">Mobile</button>
-    </span>
-    <div class="ml-auto flex items-center gap-2">
-      <span id="zoom-ctl" class="flex items-center gap-1" title="Ctrl/⌘ + scroll or pinch to zoom · hold Space and drag to pan">
-        <button data-act="zoom-out" aria-label="Zoom out (-)">−</button>
-        <button data-act="zoom-fit" id="zoom-label" class="min-w-[64px]" aria-label="Fit to screen (0)">Fit</button>
-        <button data-act="zoom-in" aria-label="Zoom in (+)">+</button>
-        <button data-act="zoom-100" aria-label="Actual size (1)">100%</button>
-      </span>
-      <label id="thumb-ctl" class="flex items-center gap-1">Thumbnails <input type="range" id="thumb-zoom" min="0.15" max="0.6" step="0.05" aria-label="Thumbnail size"></label>
-      <label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" id="anno-toggle" checked> Notes</label>
-    </div>
+<div id="tb" class="rv-bar">
+  <div class="rv-brand"><span class="rv-mark" aria-hidden="true">◈</span><span id="tb-title" class="rv-app"></span></div>
+  <div id="view-ctl" class="rv-group" role="group" aria-label="View">
+    <button type="button" data-act="screens" class="rv-seg on">Screens</button>
+    <button type="button" data-act="overview" class="rv-seg">Overview</button>
+    <button type="button" data-act="diagrams" class="rv-seg">Diagrams</button>
+    <button type="button" data-act="components" class="rv-seg">Components</button>
   </div>
+  <div class="rv-group rv-screens">
+    <button type="button" data-act="prev" aria-label="Previous screen" class="rv-icon">◀</button>
+    <select id="screen-select" aria-label="Screen" class="rv-select"></select>
+    <button type="button" data-act="next" aria-label="Next screen" class="rv-icon">▶</button>
+  </div>
+  <div id="dev-ctl" class="rv-group" role="group" aria-label="Device">
+    <button type="button" data-dev="all" class="rv-seg">All</button><button type="button" data-dev="desktop" class="rv-seg">Desktop</button><button type="button" data-dev="tablet" class="rv-seg">Tablet</button><button type="button" data-dev="mobile" class="rv-seg">Mobile</button>
+  </div>
+  <div id="zoom-ctl" class="rv-group rv-zoom" role="group" aria-label="Zoom">
+    <button type="button" data-act="zoom-out" aria-label="Zoom out (-)" class="rv-icon">−</button>
+    <button type="button" data-act="zoom-fit" id="zoom-label" class="rv-seg">Fit</button>
+    <button type="button" data-act="zoom-100" class="rv-seg">100 percent</button>
+    <button type="button" data-act="zoom-in" aria-label="Zoom in (+)" class="rv-icon">+</button>
+  </div>
+  <div class="rv-spacer"></div>
+  <button id="c-mode" type="button" class="rv-btn cmode" aria-pressed="false" title="Comment mode (C)">Comments <span id="c-count" class="rv-n">0</span></button>
+  <button type="button" data-act="export" class="rv-btn" title="Export comments as markdown">Export</button>
+  <button id="s-sheet-toggle" type="button" class="rv-btn sheet-toggle" aria-pressed="false" aria-controls="s-comments-panel">Comments <span id="c-count-m" class="rv-n">0</span></button>
+  <label class="rv-check"><input type="checkbox" id="anno-toggle" checked> Notes</label>
+  <label id="thumb-ctl" class="rv-check">Thumbnails <input type="range" id="thumb-zoom" min="0.15" max="0.6" step="0.05" aria-label="Thumbnail size"></label>
+  <span id="c-warn" class="rv-warn hidden">Can't save in this browser — export before closing the page</span>
+  <span id="c-hint" class="rv-hint hidden">Comment mode on · Click a component to attach a comment · C toggles · Esc clears</span>
 </div>
 
 <div id="overview" class="view p-6"><div id="modules" class="space-y-8"></div></div>
@@ -76,16 +79,22 @@
 <div id="single" class="view p-6">
   <div class="flex gap-6 items-start">
     <div id="sg-wrap" class="zoom-wrap flex-1 min-w-0"><div id="sg-outer"><div id="sg-inner" class="zoom-inner"></div></div></div>
-    <aside class="w-80 shrink-0 bg-white rounded-lg p-4 text-sm overflow-y-auto" style="max-height:calc(100vh - var(--tbh,48px) - 48px)">
-      <h2 id="s-title" class="font-semibold text-base"></h2>
-      <p id="s-meta" class="text-slate-500 text-xs mb-3"></p>
-      <div id="s-notes" class="space-y-1"></div>
-      <hr class="my-4">
-      <div class="flex items-center justify-between mb-2"><h3 class="font-semibold">Comments / change requests</h3>
-        <button class="text-xs underline" data-act="add-general">+ Comment on whole page</button></div>
-      <p class="text-xs text-slate-500 mb-2">Press 💬, then click a spot on the wireframe to pin a comment</p>
-      <div id="s-comments" class="space-y-2"></div>
-    </aside>
+    <div id="sg-warn" class="canvas-warn hidden" role="status"></div>
+    <aside id="s-comments-panel" class="rv-panel" aria-label="Comments">
+    <div class="rv-panel-head">
+      <div class="rv-panel-title"><h2>Comments</h2><span id="s-count" class="rv-count"></span></div>
+      <div class="c-filters" role="group" aria-label="Comment filter">
+        <button type="button" data-cf="open" aria-pressed="true">Open</button>
+        <button type="button" data-cf="done" aria-pressed="false">Done</button>
+        <button type="button" data-cf="all" aria-pressed="false">All</button>
+      </div>
+      <p class="rv-meta" id="s-meta"></p>
+      <p id="s-missing" class="rv-missing hidden"></p>
+      <details class="rv-notes"><summary>Notes</summary><div id="s-notes"></div></details>
+      <p class="rv-help">Comment mode: click a component to add a comment · Tab to pick with the keyboard</p>
+    </div>
+    <div id="s-comments" class="rv-list"></div>
+  </aside>
   </div>
 </div>
 
@@ -180,7 +189,7 @@
     const ids = tpls.map(t => t.id);
     const tplById = id => tpls.find(t => t.id === id);
     const diagrams = [...document.querySelectorAll('script.diagram')].map(s => ({ title: s.dataset.title, def: s.textContent.trim() }));
-    let current = null, currentDiagram = null, commentMode = false, selCid = null;
+    let current = null, currentDiagram = null, commentMode = false, selectedIds = new Set(), hoverIds = new Set();
     $('tb-title').textContent = `${cfg.app} wireframes v${cfg.version}`;
     document.title = `${cfg.app} — Wireframes v${cfg.version}`;
     const setTbh = () => document.documentElement.style.setProperty('--tbh', $('tb').offsetHeight + 'px');
@@ -263,87 +272,464 @@
     try { comments = JSON.parse(localStorage.getItem(STORE) || '[]'); } catch { $('c-warn').classList.remove('hidden'); }
     function save() {
       try { localStorage.setItem(STORE, JSON.stringify(comments)); } catch { $('c-warn').classList.remove('hidden'); }
-      $('c-count').textContent = comments.filter(c => !c.done).length;
+      const open = comments.filter(c => !c.done).length;
+      $('c-count').textContent = open;
+      const m = $('c-count-m');
+      if (m) m.textContent = open;
     }
     const keyOf = () => current ? 'screen:' + current : currentDiagram != null ? 'diagram:' + diagrams[currentDiagram].title : null;
+    let commentFilter = 'open';
     const listFor = key => comments.filter(c => c.key === key);
-    const TYPES = ['Fix', 'Add', 'Remove', 'Question'];
+    const shownFor = list => list.filter(c => commentFilter === 'all' ? true : commentFilter === 'done' ? c.done : !c.done);
+    const TYPES = ['Fix', 'Question', 'Add'];
     const esc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+    // Comment ids go into selectors; only the generated shape is allowed, never raw user data.
+    const SAFE_ID = /^[A-Za-z0-9_-]+$/;
+    const cardFor = id => SAFE_ID.test(String(id)) ? document.querySelector(`.c-item[data-cid="${id}"]`) : null;
+    const STABLE = /^(wf-|mk-)/;
+    const HOVERCLASS = 'comp-hover';
+    // Classes/attributes the engine adds while picking or hovering are not part of the design.
+    const RUNTIME_CLASS = /^(pick|wf-pick|mk-pick|comp-hover|wf-comp-hover|mk-comp-hover)$/;
+    const stableClass = c => STABLE.test(c) && !RUNTIME_CLASS.test(c);
+    const runtimeData = n => n === 'data-wf-tab' || n === 'data-mk-tab';
+
+    /** The fallback path: tag + classes, one nth-of-type step per ancestor, up to the frame. */
+    function selectorFor(el, frame) {
+      const parts = [];
+      let node = el;
+      while (node && node !== frame && node.nodeType === 1 && parts.length < 6) {
+        let part = node.tagName.toLowerCase();
+        const cls = [...node.classList].filter(stableClass);
+        if (cls.length) part += '.' + cls.map(c => CSS.escape(c)).join('.');
+        else if (node.id) part = '#' + CSS.escape(node.id);
+        else {
+          const same = [...(node.parentElement?.children || [])].filter(x => x.tagName === node.tagName);
+          if (same.length > 1) part += `:nth-of-type(${same.indexOf(node) + 1})`;
+        }
+        parts.unshift(part);
+        node = node.parentElement;
+      }
+      return parts.join(' > ');
+    }
+
+    /**
+     * A component's name comes from its field, never from text the user typed or sample content:
+     * aria-label → aria-labelledby → <label for> / wrapping label → placeholder →
+     * the nearest .wf-label / .mk-label → '' (callers fall back to the class).
+     */
+    // Read only the designer's words: pins, annotation badges and other engine chrome inside a
+    // label must not leak into the comment ("Username 1" -> "Username").
+    const LABEL_STRIP = '.anno, .pin, .pin-tag, .mk-pin, .mk-pin-layer, [data-cid], [data-mcid], [data-engine], [aria-hidden="true"]';
+    function labelText(node) {
+      if (!node) return '';
+      const copy = node.cloneNode(true);
+      copy.querySelectorAll(LABEL_STRIP).forEach(n => n.remove());
+      return (copy.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    }
+
+    function fieldLabel(el) {
+      const doc = el.ownerDocument || document;
+      const clean = s => (s || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+      const aria = clean(el.getAttribute('aria-label'));
+      if (aria) return aria;
+      const refs = (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean);
+      if (refs.length) {
+        const text = clean(refs.map(id => labelText(doc.getElementById(id))).join(' '));
+        if (text) return text;
+      }
+      if (el.id) {
+        const lab = doc.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+        if (lab) { const t = labelText(lab); if (t) return t; }
+      }
+      const wrap = el.closest('label');
+      if (wrap) { const t = labelText(wrap); if (t) return t; }
+      const ph = clean(el.getAttribute('placeholder'));
+      if (ph) return ph;
+      let scope = el;
+      for (let i = 0; scope && i < 4; i++, scope = scope.parentElement) {
+        const lab = scope.parentElement?.querySelector(':scope > .wf-label, :scope > .mk-label');
+        if (lab) { const t = labelText(lab); if (t) return t; }
+      }
+      return '';
+    }
+    // Buttons, links and headings are named by the text the user sees; form fields are not
+    // (their visible text may be a typed value or sample data).
+    const VISIBLE_TEXT_SEL = 'button, a, [role="button"], [role="link"], h1, h2, h3, h4, h5, h6, [role="heading"], .wf-h1, .wf-h2, .wf-h3';
+    function componentLabel(el) {
+      const clean = s => (s || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+      if (el.matches?.(VISIBLE_TEXT_SEL)) {
+        const text = labelText(el);
+        if (text) return text;
+        return clean(el.getAttribute('aria-label'));
+      }
+      return fieldLabel(el);
+    }
+
+
+    /**
+     * The stable identity of a component for a comment: its id, its data-* attributes and the
+     * wf- and mk- classes it is made of, plus a field label and a CSS path as the last resort.
+     */
+    function componentOf(el, frame) {
+      if (!el || el === frame) return null;
+      const data = {};
+      for (const a of el.attributes) {
+        if (a.name.startsWith('data-') && !a.name.startsWith('data-c') && a.name !== 'data-frame' && !runtimeData(a.name)) data[a.name] = a.value;
+      }
+      const classes = [...el.classList].filter(stableClass).sort();
+      // No field name: the chip/export show the class alone, not the class twice as a label.
+      const label = componentLabel(el);
+      return {
+        tag: el.tagName.toLowerCase(),
+        id: el.id || null,
+        classes,
+        data,
+        label,
+        selector: selectorFor(el, frame),
+      };
+    }
+
+    /**
+     * Finds the element a saved comment points at, or null when the design no longer has it.
+     * Identity order: id, unique data-*, unique class, then the CSS path. An id or data value that
+     * is gone means missing (never a leftover class); the label only disambiguates duplicates.
+     */
+    function resolveComponent(comp, frame) {
+      if (!comp || !frame) return null;
+      const labelMatches = el => {
+        const label = (comp.label || '').trim();
+        if (!label) return false;
+        try { return componentLabel(el).startsWith(label.slice(0, 24)); } catch { return false; }
+      };
+      if (comp.id) return frame.querySelector('#' + CSS.escape(comp.id)) || null;
+      const entries = Object.entries(comp.data || {});
+      if (entries.length) {
+        const candidates = [...frame.querySelectorAll(comp.tag || '*')].filter(el =>
+          entries.every(([name, value]) => el.getAttribute(name) === value));
+        if (candidates.length === 1) return candidates[0];
+        const named = candidates.filter(labelMatches);
+        return named.length === 1 ? named[0] : null;
+      }
+      if (comp.classes && comp.classes.length) {
+        const sel = (comp.tag || '*') + '.' + comp.classes.map(c => CSS.escape(c)).join('.');
+        const byClass = [...frame.querySelectorAll(sel)];
+        if (byClass.length === 1) return byClass[0];
+        const named = byClass.filter(labelMatches);
+        if (named.length === 1) return named[0];
+        // Duplicated classes and no label match: fall through to the saved CSS path.
+      }
+      if (comp.selector) {
+        try { return frame.querySelector(comp.selector) || null; } catch { return null; }
+      }
+      return null;
+    }
+
+    /**
+     * A comment is missing when its component is gone, or still in the markup but not rendered
+     * (display:none, a collapsed parent, a zero-size box). An element inside a frame that the
+     * device filter has hidden is not missing — the whole frame is just not on screen.
+     */
+    function componentMissing(c, frame) {
+      if (!c.component || !frame) return false;
+      const el = resolveComponent(c.component, frame);
+      if (!el) return true;
+      if (frame.offsetParent === null) return false;
+      const r = el.getBoundingClientRect();
+      return r.width === 0 || r.height === 0;
+    }
+
+    const componentText = comp => comp
+      ? `${comp.tag}${comp.id ? '#' + comp.id : ''}${comp.classes?.length ? '.' + comp.classes.join('.') : ''}`
+      : '';
+    /** The chip the review UI shows: wf-input · Channel name. */
+    const compName = comp => comp.classes?.length ? comp.classes.join('.') : comp.tag;
+    const componentChip = comp => !comp ? '' : `${compName(comp)}${comp.label && comp.label !== compName(comp) ? ' · ' + comp.label : ''}`;
+    /** The export line: Component: wf-input · Channel name · #c-name. */
+    const componentLine = comp => !comp ? '' : `${compName(comp)}${comp.label && comp.label !== compName(comp) ? ' · ' + comp.label : ''}${comp.id ? ' · #' + comp.id : ''}`;
+
+    const MARKS = '#sg-inner .c-outline, #sg-inner .c-dot';
+    function selectGroup(ids) {
+      selectedIds = new Set(ids);
+      highlight();
+      if (ids[0] && matchMedia('(max-width: 700px)').matches && !document.body.classList.contains('sheet-open')) {
+        document.body.classList.add('sheet-open');
+        $('s-sheet-toggle').setAttribute('aria-pressed', 'true');
+      }
+      if (ids[0]) cardFor(ids[0])?.scrollIntoView({ block: 'center' });
+    }
+    /** The outline sits exactly on the component box. Coordinates are px inside the frame's padding box
+     *  (an absolute child is placed from there, inside the 10px bezel), divided by the stage zoom. */
+    function outlineRect(el, frame) {
+      const fr = frame.getBoundingClientRect(), r = el.getBoundingClientRect();
+      if (!fr.width || !fr.height || !r.width || !r.height || !frame.offsetWidth) return null;
+      const k = fr.width / frame.offsetWidth;
+      return {
+        x: +((r.left - fr.left) / k - frame.clientLeft + frame.scrollLeft).toFixed(2),
+        y: +((r.top - fr.top) / k - frame.clientTop + frame.scrollTop).toFixed(2),
+        w: +(r.width / k).toFixed(2),
+        h: +(r.height / k).toFixed(2),
+      };
+    }
 
     function newComment(extra) {
       const key = keyOf(); if (!key) return;
       const c = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), key, type: 'Fix', text: '', done: false, at: new Date().toISOString(), ...extra };
-      comments.push(c); selCid = c.id; save(); refreshComments();
-      setTimeout(() => document.querySelector(`[data-cid="${c.id}"] textarea`)?.focus(), 0);
+      comments.push(c); selectedIds = new Set([c.id]); save(); refreshComments();
+      setTimeout(() => cardFor(c.id)?.querySelector('textarea')?.focus(), 0);
     }
     function nearText(el) {
       let s = (el.innerText || '').replace(/\s+/g, ' ').trim();
       if (!s) { let p = el; while (p && !s) { p = p.parentElement; s = (p?.querySelector('.wf-label')?.innerText || '').trim(); if (p?.matches?.(FRAMES)) break; } }
       return s.replace(/\s*\d+$/, '').slice(0, 40);
     }
+    const fmtAt = iso => {
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return '';
+      const mon = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getMonth()];
+      return `${d.getDate()} ${mon} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
+    };
     function commentHTML(c, n) {
-      const where = c.frame ? `${c.frame} · near "${c.near || '-'}"` : 'Whole page';
-      return `<div class="c-item border rounded p-2 space-y-1 ${c.id === selCid ? 'sel' : ''}" data-cid="${c.id}">
+      const where = c.component
+        ? (c.frame ? `${c.frame} · near "${c.near || '-'}"` : 'Whole page')
+        : (current ? 'No component · old pin position' : 'Whole page');
+      const missing = Boolean(c.component) && c.missing === true;
+      const chip = c.component ? componentChip(c.component) : '';
+      return `<div class="c-item border rounded p-2 space-y-1 ${selectedIds.has(c.id) ? 'sel' : ''} ${missing ? 'lost' : ''} ${c.done ? 'done' : ''}" data-cid="${c.id}">
         <div class="flex items-center gap-2 text-xs"><span class="pin-tag ${c.done ? 'done' : ''}">${n}</span>
           <span class="text-slate-500 truncate" title="${esc(where)}">${esc(where)}</span>
-          <button class="ml-auto text-slate-400 hover:text-red-600" data-c="del" aria-label="Delete comment">✕</button></div>
+          <time class="ml-auto text-slate-400" datetime="${esc(c.at || '')}">${esc(fmtAt(c.at))}</time>
+          <button class="text-slate-500 underline" data-c="open">Open</button>
+          <button class="text-slate-500 underline" data-c="copy">Copy text</button>
+          <button class="text-slate-400 hover:text-red-600" data-c="del" aria-label="Delete comment">✕</button></div>
+        ${chip ? `<span class="c-anchor" data-comp><b>${esc(c.component.classes?.length ? c.component.classes.join('.') : c.component.tag)}</b>${c.component.label ? ` · ${esc(c.component.label)}` : ''}${c.component.id ? ` <span class="c-id">#${esc(c.component.id)}</span>` : ''}</span>` : ''}
+        ${missing ? `<p class="c-warn" role="status">⚠ <span><b>Can't find this component</b> — it may have been renamed or removed. The comment is kept.</span></p>` : ''}
         <div class="flex items-center gap-2 text-xs">
-          <select data-c="type" class="border rounded px-1 py-0.5">${TYPES.map(t => `<option ${t === c.type ? 'selected' : ''}>${t}</option>`).join('')}</select>
-          <label class="flex items-center gap-1"><input type="checkbox" data-c="done" ${c.done ? 'checked' : ''}> Done</label></div>
+          <select data-c="type" class="border rounded px-1 py-0.5">${[...new Set([...TYPES, c.type])].map(t => `<option ${t === c.type ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>
+          <label class="flex items-center gap-1"><input type="checkbox" data-c="done" ${c.done ? 'checked' : ''}> Mark done</label></div>
         <textarea data-c="text" rows="3" class="w-full border rounded p-1.5 text-sm" placeholder="What should change and how, e.g. move the button to the top right, add a phone field">${esc(c.text)}</textarea>
       </div>`;
     }
     function highlight() {
-      document.querySelectorAll('.c-item').forEach(e => e.classList.toggle('sel', e.dataset.cid === selCid));
-      document.querySelectorAll('.pin').forEach(e => e.classList.toggle('sel', e.dataset.cid === selCid));
+      document.querySelectorAll('.c-item').forEach(e => e.classList.toggle('sel', selectedIds.has(e.dataset.cid)));
+      document.querySelectorAll(MARKS).forEach(e => {
+        const ids = (e.dataset.ids || '').split(',').filter(Boolean);
+        e.classList.toggle('sel', ids.some(id => selectedIds.has(id)));
+        e.classList.toggle('hot', ids.some(id => hoverIds.has(id)));
+      });
     }
+    document.addEventListener('click', e => {
+      const f = e.target.closest('[data-cf]');
+      if (!f) return;
+      commentFilter = f.dataset.cf;
+      document.querySelectorAll('[data-cf]').forEach(b => b.setAttribute('aria-pressed', String(b === f)));
+      refreshComments();
+    });
+    $('s-sheet-toggle').onclick = () => {
+      const open = document.body.classList.toggle('sheet-open');
+      $('s-sheet-toggle').setAttribute('aria-pressed', String(open));
+    };
     function refreshComments() {
       const key = keyOf(); if (!key) return;
-      const list = listFor(key), wrap = current ? $('s-comments') : $('dg-comments');
-      wrap.innerHTML = list.length ? list.map((c, i) => commentHTML(c, i + 1)).join('') : '<p class="text-slate-400 text-xs">No comments yet</p>';
+      const all = listFor(key), list = shownFor(all), wrap = current ? $('s-comments') : $('dg-comments');
+      if (current) all.forEach(c => { c.missing = componentMissing(c, framesInStage()[c.frameIndex]); });
+      wrap.innerHTML = list.length ? list.map(c => commentHTML(c, all.indexOf(c) + 1)).join('') : '<p class="text-slate-400 text-xs">No comments yet</p>';
+      const openN = all.filter(c => !c.done).length;
+      const count = $('s-count');
+      if (count) count.textContent = `${all.length} comment${all.length === 1 ? '' : 's'} · ${openN} open`;
+      const missingN = current ? all.filter(c => c.missing).length : 0;
+      const missEl = $('s-missing');
+      if (missEl) {
+        missEl.classList.toggle('hidden', missingN === 0);
+        missEl.textContent = missingN === 1 ? '1 comment cannot find its component' : `${missingN} comments cannot find their components`;
+      }
+      const warn = $('sg-warn');
+      if (warn) {
+        warn.classList.toggle('hidden', missingN === 0);
+        warn.textContent = missingN === 1 ? "⚠ 1 comment cannot find its component" : `⚠ ${missingN} comments cannot find their components`;
+      }
       wrap.querySelectorAll('[data-cid]').forEach(el => {
         const c = comments.find(x => x.id === el.dataset.cid);
-        el.addEventListener('focusin', () => { if (selCid !== c.id) { selCid = c.id; highlight(); } });
+        el.addEventListener('mouseenter', () => { hoverIds = new Set([c.id]); highlight(); });
+        el.addEventListener('mouseleave', () => { hoverIds = new Set(); highlight(); });
+        el.addEventListener('focusin', () => { selectedIds = new Set([c.id]); hoverIds = new Set([c.id]); highlight(); });
+        el.addEventListener('focusout', () => { hoverIds = new Set(); highlight(); });
         el.querySelector('[data-c=text]').oninput = e => { c.text = e.target.value; save(); };
         el.querySelector('[data-c=type]').onchange = e => { c.type = e.target.value; save(); };
         el.querySelector('[data-c=done]').onchange = e => { c.done = e.target.checked; save(); refreshComments(); };
-        el.querySelector('[data-c=del]').onclick = () => { comments = comments.filter(x => x.id !== c.id); save(); refreshComments(); };
+        el.querySelector('[data-c=del]').onclick = () => { comments = comments.filter(x => x.id !== c.id); selectedIds.delete(c.id); save(); refreshComments(); };
+        el.querySelector('[data-c=open]').onclick = () => {
+          selectedIds = new Set([c.id]); highlight();
+          [...document.querySelectorAll(MARKS)].find(m => (m.dataset.ids || '').split(',').includes(c.id))?.scrollIntoView({ block: 'center' });
+          cardFor(c.id)?.querySelector('textarea')?.focus();
+        };
+        el.querySelector('[data-c=copy]').onclick = async e => {
+          const btn = e.currentTarget;
+          try { await navigator.clipboard.writeText(c.text); } catch {}
+          btn.textContent = 'Copied'; setTimeout(() => btn.textContent = 'Copy text', 1200);
+        };
       });
-      if (current) renderPins();
+      if (current) renderMarks();
     }
-    // Hidden (filtered) frames stay in the DOM, so pin frameIndex values remain stable
+    // Outlines are measured from the live layout, so redraw them once fonts and images settle and
+    // whenever a frame's content changes size; otherwise the first draw can be off by a few rows.
+    let marksRaf = 0;
+    const scheduleMarks = () => { if (marksRaf) return; marksRaf = requestAnimationFrame(() => { marksRaf = 0; if (current) renderMarks(); }); };
+    if (document.fonts?.ready) document.fonts.ready.then(scheduleMarks);
+    window.addEventListener('load', scheduleMarks);
+    window.addEventListener('resize', scheduleMarks);
+    const marksRO = new ResizeObserver(scheduleMarks);
+    new MutationObserver(() => document.querySelectorAll('#sg-inner .frame-desktop, #sg-inner .frame-tablet, #sg-inner .frame-mobile')
+      .forEach(f => { if (!f.dataset.ro) { f.dataset.ro = '1'; marksRO.observe(f); [...f.children].forEach(ch => marksRO.observe(ch)); } }))
+      .observe(document.body, { childList: true, subtree: true });
+    // Hidden (filtered) frames stay in the DOM, so frameIndex values remain stable
     const framesInStage = () => [...document.querySelectorAll('#sg-inner ' + FRAMES.split(',').join(', #sg-inner '))];
-    function renderPins() {
-      document.querySelectorAll('#sg-inner .pin').forEach(p => p.remove());
+    /** One dashed outline per component (all its comments share it); no numbers on the canvas. */
+    function renderMarks() {
+      document.querySelectorAll(MARKS).forEach(n => n.remove());
       const frames = framesInStage();
-      listFor('screen:' + current).forEach((c, i) => {
+      const all = listFor('screen:' + current);
+      const num = id => all.findIndex(x => x.id === id) + 1;
+      const groups = new Map();
+      all.forEach(c => {
         if (c.frameIndex == null || !frames[c.frameIndex]) return;
-        const pin = document.createElement('div');
-        pin.className = 'pin' + (c.done ? ' done' : '') + (c.id === selCid ? ' sel' : '');
-        pin.dataset.cid = c.id; pin.textContent = i + 1;
-        pin.style.left = c.x + '%'; pin.style.top = c.y + '%';
-        pin.onclick = e => { e.stopPropagation(); selCid = c.id; highlight(); document.querySelector(`.c-item[data-cid="${c.id}"] textarea`)?.focus(); };
-        frames[c.frameIndex].appendChild(pin);
+        const frame = frames[c.frameIndex];
+        if (!c.component) {
+          const dot = document.createElement('button');
+          dot.type = 'button';
+          dot.className = 'c-dot' + (c.done ? ' done' : '') + (selectedIds.has(c.id) ? ' sel' : '');
+          dot.dataset.ids = c.id;
+          dot.style.left = (c.x ?? 50) + '%'; dot.style.top = (c.y ?? 50) + '%';
+          dot.title = `Comment ${num(c.id)} — no component · old pin position`;
+          dot.setAttribute('aria-label', dot.title);
+          dot.onclick = e => { e.stopPropagation(); selectGroup([c.id]); };
+          frame.appendChild(dot);
+          return;
+        }
+        if (c.missing) return; // no outline for a component we cannot find; the card keeps the warning
+        const el = resolveComponent(c.component, frame);
+        if (!el) return;
+        if (!groups.has(el)) groups.set(el, { el, frame, ids: [], done: true });
+        const g = groups.get(el); g.ids.push(c.id); g.done = g.done && c.done;
       });
+      groups.forEach(g => {
+        const rect = outlineRect(g.el, g.frame);
+        if (!rect) return;
+        const nums = g.ids.map(num).join(', ');
+        const o = document.createElement('button');
+        o.type = 'button';
+        o.className = 'c-outline ' + (g.done ? 'done' : 'open') +
+          (g.ids.some(id => selectedIds.has(id)) ? ' sel' : '') +
+          (g.ids.some(id => hoverIds.has(id)) ? ' hot' : '');
+        o.dataset.ids = g.ids.join(',');
+        o.setAttribute('tabindex', '0');
+        o.style.left = rect.x + 'px'; o.style.top = rect.y + 'px'; o.style.width = rect.w + 'px'; o.style.height = rect.h + 'px';
+        const comp = comments.find(x => x.id === g.ids[0])?.component;
+        o.title = `Comment${g.ids.length > 1 ? 's' : ''} ${nums}${comp ? ' on ' + componentChip(comp) : ''}`;
+        o.setAttribute('aria-label', o.title);
+        o.onclick = e => {
+          e.stopPropagation();
+          // In comment mode the click still attaches a comment (that is what the mode promises);
+          // otherwise it selects every card bound to this component.
+          if (commentMode) commentOn(g.el, g.frame);
+          else selectGroup(g.ids);
+        };
+        g.frame.appendChild(o);
+      });
+      highlight();
     }
+    // While commenting, moving over a frame outlines the component a click would attach to.
+    $('sg-inner').addEventListener('mousemove', e => {
+      if (!commentMode || document.body.classList.contains('space-held')) return;
+      const frame = e.target.closest(FRAMES);
+      document.querySelectorAll('#sg-inner .' + HOVERCLASS).forEach(el => el.classList.remove(HOVERCLASS));
+      if (frame && e.target !== frame && !e.target.closest('.c-outline, .c-dot')) e.target.classList.add(HOVERCLASS);
+    });
+    $('sg-inner').addEventListener('mouseleave', () => {
+      document.querySelectorAll('#sg-inner .' + HOVERCLASS).forEach(el => el.classList.remove(HOVERCLASS));
+    });
+
     // Capture phase: while commenting, clicks place pins instead of navigating
     $('sg-inner').addEventListener('click', e => {
       if (!commentMode || document.body.classList.contains('space-held')) return;
-      const frame = e.target.closest(FRAMES); if (!frame || e.target.closest('.pin')) return;
+      const frame = e.target.closest(FRAMES); if (!frame || e.target.closest('.c-outline, .c-dot')) return;
       e.preventDefault(); e.stopPropagation();
       const r = frame.getBoundingClientRect();
+      const target = e.target === frame ? null : e.target;
       newComment({
         frame: deviceOf(frame),
         frameIndex: framesInStage().indexOf(frame),
         x: +((e.clientX - r.left) / r.width * 100).toFixed(1),
         y: +((e.clientY - r.top) / r.height * 100).toFixed(1),
         near: nearText(e.target),
+        component: componentOf(target, frame),
       });
+      document.querySelectorAll('#sg-inner .' + HOVERCLASS).forEach(el => el.classList.remove(HOVERCLASS));
     }, true);
+    /* Keyboard pick: what the hint promises. Tab walks the commentable components and Enter
+       attaches a comment to the focused one, so the feature is not click-only. */
+    let pickEl = null;
+    function pickable() {
+      const out = [];
+      framesInStage().forEach(frame => {
+        if (frame.offsetParent === null) return;
+        frame.querySelectorAll('*').forEach(el => {
+          if (el === frame || el.closest('.c-outline, .c-dot') || el.matches('template,script,style')) return;
+          const stable = [...el.classList].some(c => STABLE.test(c));
+          const data = [...el.attributes].some(a => a.name.startsWith('data-') && !a.name.startsWith('data-c') && a.name !== 'data-frame');
+          if (!el.id && !stable && !data) return;
+          const r = el.getBoundingClientRect();
+          if (r.width === 0 || r.height === 0) return;
+          out.push(el);
+        });
+      });
+      return out;
+    }
+    function clearPick() {
+      if (!pickEl) return;
+      if (pickEl.hasAttribute('data-wf-tab')) {
+        const prev = pickEl.getAttribute('data-wf-tab');
+        if (prev === '') pickEl.removeAttribute('tabindex');
+        else pickEl.setAttribute('tabindex', prev);
+        pickEl.removeAttribute('data-wf-tab');
+      }
+      pickEl.classList.remove('pick');
+      pickEl = null;
+    }
+    function setPick(el) {
+      if (pickEl === el) return;
+      clearPick();
+      pickEl = el;
+      if (!el.hasAttribute('data-wf-tab')) {
+        el.setAttribute('data-wf-tab', el.getAttribute('tabindex') ?? '');
+        el.setAttribute('tabindex', '-1');
+      }
+      el.classList.add('pick');
+      el.focus({ preventScroll: true });
+      el.scrollIntoView({ block: 'center', inline: 'center' });
+    }
+    function movePick(dir) {
+      const list = pickable(); if (!list.length) return;
+      let i = list.indexOf(pickEl);
+      i = i < 0 ? (dir > 0 ? 0 : list.length - 1) : (i + dir + list.length) % list.length;
+      setPick(list[i]);
+    }
+    function commentOn(el, frame) {
+      const r = frame.getBoundingClientRect(), er = el.getBoundingClientRect();
+      newComment({
+        frame: deviceOf(frame),
+        frameIndex: framesInStage().indexOf(frame),
+        x: +(((er.left + er.width / 2) - r.left) / r.width * 100).toFixed(1),
+        y: +(((er.top + er.height / 2) - r.top) / r.height * 100).toFixed(1),
+        near: nearText(el),
+        component: componentOf(el, frame),
+      });
+    }
     function toggleCommentMode() {
       commentMode = !commentMode;
       $('c-mode').setAttribute('aria-pressed', String(commentMode));
       document.body.classList.toggle('commenting', commentMode);
+      $('c-hint').classList.toggle('hidden', !commentMode);
+      if (!commentMode) clearPick();
       if (commentMode && !current) showScreen(ids[0]);
     }
 
@@ -352,14 +738,23 @@
       const now = new Date(), pad = n => String(n).padStart(2, '0');
       const d = `${pad(now.getDate())}/${pad(now.getMonth() + 1)}/${now.getFullYear()} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
       const open = comments.filter(c => !c.done);
+      // The current screen is live: refresh its missing state before writing the export. Other
+      // screens keep the state from when they were rendered (never a detached clone).
+      if (current) listFor('screen:' + current).forEach(c => { c.missing = componentMissing(c, framesInStage()[c.frameIndex]); });
       let md = `# Wireframe feedback — ${cfg.app} — v${cfg.version}\n> Exported ${d} · ${open.length} open items · file ${decodeURIComponent(location.pathname.split('/').pop())}\n`;
       const order = k => k.startsWith('screen:') ? ids.indexOf(k.slice(7)) : 1000 + diagrams.findIndex(x => 'diagram:' + x.title === k);
       [...new Set(comments.map(c => c.key))].sort((a, b) => order(a) - order(b)).forEach(k => {
-        if (k.startsWith('screen:')) { const id = k.slice(7); md += `\n## [${id}] ${tplById(id)?.dataset.title || '(screen removed)'}\n`; }
+        if (k.startsWith('screen:')) {
+          const id = k.slice(7);
+          md += `\n## [${id}] ${tplById(id)?.dataset.title || '(screen removed)'}\n`;
+        }
         else md += `\n## Diagram: ${k.slice(8)}\n`;
         listFor(k).forEach((c, i) => {
           const where = c.frame ? ` · ${c.frame} · near "${c.near || '-'}" · position (${c.x}%, ${c.y}%)` : '';
-          md += `${i + 1}. ${c.done ? '✅ ' : ''}**${c.type}**${where} — ${c.text.trim().replace(/\n+/g, ' ') || '(no details)'}\n`;
+          const comp = c.component
+            ? ` · component ${componentLine(c.component)}${c.missing ? " (Can't find this component)" : ''}`
+            : '';
+          md += `${i + 1}. ${c.done ? '✅ ' : ''}**${c.type}**${where}${comp} — ${c.text.trim().replace(/\n+/g, ' ') || '(no details)'}\n`;
         });
       });
       if (!comments.length) md += '\n(no comments yet)\n';
@@ -387,10 +782,14 @@
     });
     function setView(v) {
       document.querySelectorAll('.view').forEach(e => e.classList.toggle('active', e.id === v));
-      $('zoom-ctl').style.display = v === 'overview' ? 'none' : '';
-      $('thumb-ctl').style.display = v === 'overview' ? '' : 'none';
-      $('dev-ctl').style.display = v === 'diagrams' || v === 'components' ? 'none' : '';
-      if (v === 'components') { $('zoom-ctl').style.display = 'none'; $('thumb-ctl').style.display = 'none'; }
+      const show = (id, on) => { const el = $(id); if (el) el.style.display = on ? '' : 'none'; };
+      show('zoom-ctl', v !== 'overview' && v !== 'components');
+      show('thumb-ctl', v === 'overview');
+      show('dev-ctl', v !== 'diagrams' && v !== 'components');
+      document.querySelectorAll('#view-ctl [data-act]').forEach(b => {
+        const name = b.dataset.act;
+        b.classList.toggle('on', name === v || (name === 'screens' && (v === 'single')));
+      });
       window.scrollTo(0, 0);
     }
     function showOverview() {
@@ -416,9 +815,10 @@
     function showScreen(id) {
       const t = tplById(id); if (!t) return;
       const changed = current !== id;
+      clearPick();
       current = id; currentDiagram = null; sel.value = id;
       $('sg-inner').innerHTML = ''; $('sg-inner').appendChild(t.content.cloneNode(true)); markEmptyStage();
-      $('s-title').textContent = t.dataset.title;
+      const titleEl = $('s-title'); if (titleEl) titleEl.textContent = t.dataset.title;
       $('s-meta').textContent = `#${t.id} · ${t.dataset.module || ''} · ${t.dataset.device || 'desktop'}`;
       const notes = (t.dataset.notes || '').split('|').filter(Boolean);
       $('s-notes').innerHTML = notes.length ? notes.map((n, i) => `<p><span class="anno">${i + 1}</span> ${esc(n)}</p>`).join('') : '<p class="text-slate-400">No notes</p>';
@@ -486,7 +886,7 @@
 
     /* ---------- 8. Wiring ---------- */
     const actions = {
-      overview: showOverview, diagrams: () => showDiagrams(), components: showComponents, prev: () => step(-1), next: () => step(1),
+      screens: () => showScreen(current || ids[0]), overview: showOverview, diagrams: () => showDiagrams(), components: showComponents, prev: () => step(-1), next: () => step(1),
       export: () => { $('export-text').value = exportMarkdown(); $('export').showModal(); },
       'add-general': () => newComment({ frame: null }),
       'clear-done': () => { comments = comments.filter(c => !c.done); save(); $('export-text').value = exportMarkdown(); refreshComments(); },
@@ -507,10 +907,20 @@
     $('anno-toggle').onchange = e => document.body.classList.toggle('hide-anno', !e.target.checked);
     document.addEventListener('keydown', e => {
       if (e.target.closest('input,textarea,select,dialog')) return;
+      if (commentMode && (e.key === 'Tab' || (e.key === 'Enter' && pickEl))) {
+        e.preventDefault();
+        if (e.key === 'Tab') movePick(e.shiftKey ? -1 : 1);
+        else { const frame = pickEl.closest(FRAMES); if (frame) commentOn(pickEl, frame); }
+        return;
+      }
       if (e.code === 'Space' && activeZoom()) { e.preventDefault(); document.body.classList.add('space-held'); return; }
       const k = e.key;
       if (k === 'ArrowRight') step(1); else if (k === 'ArrowLeft') step(-1);
       else if (k === 'c' || k === 'C') toggleCommentMode();
+      else if (k === 'Escape') {
+        if (selectedIds.size) { selectedIds = new Set(); hoverIds = new Set(); highlight(); }
+        else if (commentMode) toggleCommentMode();
+      }
       else if (k === 'd' || k === 'D') setDevice(DEVICES[(DEVICES.indexOf(devFilter) + 1) % DEVICES.length]);
       else if (k === '+' || k === '=') stepZoom(1); else if (k === '-') stepZoom(-1);
       else if (k === '0') activeZoom()?.fit(); else if (k === '1') activeZoom()?.set(1);
