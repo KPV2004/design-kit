@@ -314,3 +314,19 @@ body.is-commenting .screen { cursor:crosshair; }
   .c-name input, .rv-identity input, .c-identity input { height:44px; }
   .c-author { max-width:12ch; }
 }
+
+/* F1 P1: reply rows, focus ring, 44px touch targets */
+.c-replies { list-style:none; margin:0; padding:8px 0 0; display:grid; gap:8px; border-top:1px solid #e5eaeb; }
+.c-reply-item { font-size:12px; line-height:1.5; }
+.c-reply-item b { font-size:12px; font-weight:600; }
+.c-reply-item time { font-size:12px; color:#64748b; margin-left:4px; }
+.c-reply-item p { margin:2px 0 0; font-size:13px; line-height:1.5; white-space:pre-wrap; }
+.c-reply-box { display:grid; gap:6px; padding-top:8px; border-top:1px solid #e5eaeb; }
+.c-reply-box .c-actions { gap:8px; }
+.c-btn:focus-visible, .c-actions button:focus-visible, .c-more:focus-visible, .c-filters button:focus-visible,
+.c-import:focus-visible, .c-retry:focus-visible, .c-name input:focus-visible, .rv-identity input:focus-visible,
+.c-identity input:focus-visible, .c-item:focus-visible, .c-card:focus-visible { outline:2px solid #6366f1; outline-offset:2px; }
+@media (max-width: 700px) {
+  .c-filters button, .c-import, .rv-import, .c-retry, .rv-retry, .c-more { min-height:44px; padding-top:8px; padding-bottom:8px; }
+  .c-more { display:inline-flex; align-items:center; }
+}

@@ -82,15 +82,15 @@
     <div id="sg-warn" class="canvas-warn hidden" role="status"></div>
     <aside id="s-comments-panel" class="rv-panel" aria-label="Comments">
     <div class="rv-panel-head">
-      <div class="rv-panel-title"><h2>Comments</h2><span id="s-count" class="rv-count"></span></div>
+      <div class="rv-panel-title"><h2>Comments</h2><span id="s-count" class="rv-count" aria-live="polite"></span></div>
+      <div class="rv-mode-row"><p class="rv-mode" data-feedback-mode data-state="local" aria-live="polite">This browser only</p><button type="button" class="rv-retry hidden" data-feedback-retry>Retry</button></div>
+      <p class="rv-identity hidden" id="s-identity"></p>
       <div class="c-filters" role="group" aria-label="Comment filter">
         <button type="button" data-cf="open" aria-pressed="true">Open</button>
         <button type="button" data-cf="done" aria-pressed="false">Done</button>
         <button type="button" data-cf="all" aria-pressed="false">All</button>
       </div>
       <p class="rv-meta" id="s-meta"></p>
-      <div class="rv-mode-row"><p class="rv-mode" data-feedback-mode data-state="local" aria-live="polite">This browser only</p><button type="button" class="rv-retry hidden" data-feedback-retry>Retry</button></div>
-      <p class="rv-identity hidden" id="s-identity"></p>
       <p id="s-missing" class="rv-missing hidden"></p>
       <details class="rv-notes"><summary>Notes</summary><div id="s-notes"></div></details>
       <p class="rv-help">Comment mode: click a component to add a comment · Tab to pick with the keyboard</p>
@@ -506,8 +506,14 @@
     const statusLabel = st => st === 'done' ? 'Done' : st === 'answered' ? 'Answered' : 'Open';
     const startDraft = extra => {
       const key = keyOf(); if (!key) return;
-      const same = draft && (draft.component?.selector === extra.component?.selector) && (draft.frameIndex === extra.frameIndex);
-      if (draft && draft.text.trim() && !same) {
+      const sameScreen = draft && draft.key === key;
+      const sameComponent = sameScreen && draft.component?.selector === extra.component?.selector &&
+        (draft.component?.id || null) === (extra.component?.id || null);
+      if (sameComponent) {
+        setTimeout(() => (document.querySelector('[data-draft=name]') || document.querySelector('[data-draft] textarea'))?.focus(), 0);
+        return;
+      }
+      if (draft && draft.text.trim()) {
         draft.error = 'Add or cancel this comment first.';
         refreshComments();
         return;
@@ -529,11 +535,11 @@
       const replies = showReplies.map(r => `<li class="c-reply-item"><b>${esc(r.author)}</b> <time datetime="${esc(r.at || '')}" title="${esc(fmtTitle(r.at))}">${esc(fmtAt(r.at))}</time><p>${esc(r.text)}</p></li>`).join('');
       const more = repliesAll.length > 2 && !expandedReplies.has(c.id);
       const nameField = FB && !FB.hasReviewer()
-        ? `<label class="c-name"><span>Your name</span><input data-c="name" autocomplete="name" maxlength="60"><small>Shown on your comments. Leave empty for Reviewer.</small></label>` : '';
+        ? `<label class="c-name" for="reply-name-${esc(c.id)}"><span>Your name</span><input id="reply-name-${esc(c.id)}" data-c="name" autocomplete="name" maxlength="60"><small>Shown on your comments. Leave empty for Reviewer.</small></label>` : '';
       const composer = replyOpen.has(c.id) ? `<div class="c-reply-box">
           ${nameField}
-          <textarea data-c="reply" rows="2" maxlength="4000" placeholder="Write a reply">${esc(replyDrafts.get(c.id) || '')}</textarea>
-          <p class="c-error" ${replyError.get(c.id) ? '' : 'hidden'}>${esc(replyError.get(c.id) || '')}</p>
+          <textarea data-c="reply" rows="2" maxlength="4000" aria-describedby="reply-err-${esc(c.id)}" aria-invalid="${replyError.get(c.id) ? 'true' : 'false'}" placeholder="Write a reply">${esc(replyDrafts.get(c.id) || '')}</textarea>
+          <p class="c-error" id="reply-err-${esc(c.id)}" ${replyError.get(c.id) ? '' : 'hidden'}>${esc(replyError.get(c.id) || '')}</p>
           <div class="c-actions"><button type="button" class="c-btn c-btn-primary" data-c="reply-post">Post reply</button><button type="button" class="c-btn" data-c="reply-cancel">Cancel</button></div>
         </div>` : '';
       const del = confirmDelete.has(c.id)
@@ -567,13 +573,13 @@
       if (!draft) return '';
       const chip = draft.component ? componentChip(draft.component) : '';
       const nameField = FB && !FB.hasReviewer()
-        ? `<label class="c-name"><span>Your name</span><input data-draft="name" autocomplete="name" maxlength="60"><small>Shown on your comments. Leave empty for Reviewer.</small></label>` : '';
+        ? `<label class="c-name" for="draft-name"><span>Your name</span><input id="draft-name" data-draft="name" autocomplete="name" maxlength="60"><small>Shown on your comments. Leave empty for Reviewer.</small></label>` : '';
       return `<div class="c-item c-draft" data-draft tabindex="-1">
         <div class="c-top"><span class="c-status draft">Draft</span><span class="c-author">${esc(FB ? FB.reviewer() : 'Reviewer')}</span></div>
         ${chip ? `<span class="c-anchor" data-comp><b>${esc(draft.component.classes?.length ? draft.component.classes.join('.') : draft.component.tag)}</b>${draft.component.label ? ` · ${esc(draft.component.label)}` : ''}</span>` : ''}
         ${nameField}
-        <textarea data-draft="text" rows="2" maxlength="8000" placeholder="What should change and how, e.g. move the button to the top right, add a phone field">${esc(draft.text)}</textarea>
-        <p class="c-error" ${draft.error ? '' : 'hidden'}>${esc(draft.error || '')}</p>
+        <textarea data-draft="text" rows="2" maxlength="8000" aria-describedby="draft-error" aria-invalid="${draft.error ? 'true' : 'false'}" placeholder="What should change and how, e.g. move the button to the top right, add a phone field">${esc(draft.text)}</textarea>
+        <p class="c-error" id="draft-error" ${draft.error ? '' : 'hidden'}>${esc(draft.error || '')}</p>
         <div class="c-actions"><button type="button" class="c-btn c-btn-primary" data-draft="add">Add comment</button><button type="button" class="c-btn" data-draft="cancel">Cancel</button></div>
       </div>`;
     }
@@ -609,14 +615,17 @@
         <p>They are added to feedback/wireframes.json. Comments without an author show Reviewer. Comments with the same id are updated, not duplicated.</p>
         <div class="c-actions"><button type="button" class="c-btn c-btn-primary" data-import-go>Import comments</button><button type="button" class="c-btn" data-import-cancel>Cancel</button></div>`;
       box.classList.remove('hidden');
+      box.querySelector('[data-import-go]')?.focus();
     };
-    document.addEventListener('click', e => {
+    document.addEventListener('click', async e => {
       const go = e.target.closest('[data-import-go]');
       if (go && FB) {
         go.setAttribute('aria-busy', 'true');
-        const n = FB.importLocal();
+        const res = await FB.importLocal();
         $('s-import-confirm').classList.add('hidden');
-        footStatus(n ? `${n} comment${n === 1 ? '' : 's'} imported.` : 'Nothing to import.');
+        if (res.ok && res.count) footStatus(`${res.count} comment${res.count === 1 ? '' : 's'} imported.`);
+        else if (res.ok) footStatus('Nothing to import.');
+        else footStatus('Could not save. Try again.');
         refreshComments();
         return;
       }
@@ -660,6 +669,8 @@
         el.addEventListener('keydown', ev => {
           if (ev.key === 'Enter' && !ev.target.matches('textarea, input, select, button')) {
             ev.preventDefault(); selectedIds = new Set([c.id]); highlight();
+          } else if (ev.key === ' ' && !ev.target.matches('textarea, input, select, button')) {
+            ev.preventDefault();
           }
         });
         const ta = el.querySelector('[data-c=text]');
@@ -699,9 +710,15 @@
         const less = el.querySelector('[data-c=less]');
         if (less) less.onclick = () => { expandedReplies.delete(c.id); refreshComments(); };
         const delBtn = el.querySelector('[data-c=del]');
-        if (delBtn) delBtn.onclick = () => { confirmDelete.add(c.id); refreshComments(); };
+        if (delBtn) delBtn.onclick = () => {
+          confirmDelete.add(c.id); refreshComments();
+          cardFor(c.id)?.querySelector('[data-c=del-yes]')?.focus();
+        };
         const no = el.querySelector('[data-c=del-no]');
-        if (no) no.onclick = () => { confirmDelete.delete(c.id); refreshComments(); };
+        if (no) no.onclick = () => {
+          confirmDelete.delete(c.id); refreshComments();
+          cardFor(c.id)?.querySelector('[data-c=del]')?.focus();
+        };
         const yes = el.querySelector('[data-c=del-yes]');
         if (yes) yes.onclick = () => {
           if (FB) FB.remove(c); else c.deleted = true;
@@ -737,7 +754,7 @@
       if (!FB) { el.classList.add('hidden'); return; }
       if (identityEdit) {
         el.classList.remove('hidden');
-        el.innerHTML = `Reviewing as <input id="s-name-edit" autocomplete="name" maxlength="60" value="${esc(FB.reviewer())}"> <button type="button" data-identity-save>Save</button> <button type="button" data-identity-cancel>Cancel</button>`;
+        el.innerHTML = `Reviewing as <input id="s-name-edit" aria-label="Your name" autocomplete="name" maxlength="60" value="${esc(FB.reviewer())}"> <button type="button" data-identity-save>Save</button> <button type="button" data-identity-cancel>Cancel</button>`;
       } else if (FB.hasReviewer()) {
         el.classList.remove('hidden');
         el.innerHTML = `Reviewing as <b>${esc(FB.reviewer())}</b> · <button type="button" data-identity-change>Change</button>`;
@@ -1076,6 +1093,12 @@
     $('anno-toggle').onchange = e => document.body.classList.toggle('hide-anno', !e.target.checked);
     document.addEventListener('keydown', e => {
       if (e.target.closest('input,textarea,select,dialog')) return;
+      if (e.key === 'Escape' && confirmDelete.size) {
+        const id = [...confirmDelete][0]; confirmDelete.clear(); refreshComments();
+        cardFor(id)?.querySelector('[data-c=del]')?.focus();
+        e.preventDefault();
+        return;
+      }
       if (commentMode && (e.key === 'Tab' || (e.key === 'Enter' && pickEl))) {
         e.preventDefault();
         if (e.key === 'Tab') movePick(e.shiftKey ? -1 : 1);

@@ -94,15 +94,15 @@
     <aside id="notes">
       <div id="c-panel" class="c-panel" aria-label="Comments">
         <div class="c-panel-head">
-          <div class="c-panel-title"><h2>Comments</h2><span id="c-count-line" class="c-count"></span></div>
+          <div class="c-panel-title"><h2>Comments</h2><span id="c-count-line" class="c-count" aria-live="polite"></span></div>
+          <div class="c-mode-row"><p class="c-mode-line" data-feedback-mode data-state="local" aria-live="polite">This browser only</p><button type="button" class="c-retry hidden" data-feedback-retry>Retry</button></div>
+          <p class="c-identity hidden" id="c-identity"></p>
           <div class="c-filters" role="group" aria-label="Comment filter">
             <button type="button" data-mcf="open" aria-pressed="true">Open</button>
             <button type="button" data-mcf="done" aria-pressed="false">Done</button>
             <button type="button" data-mcf="all" aria-pressed="false">All</button>
           </div>
           <p id="c-missing" class="c-missing hidden"></p>
-          <div class="c-mode-row"><p class="c-mode-line" data-feedback-mode data-state="local" aria-live="polite">This browser only</p><button type="button" class="c-retry hidden" data-feedback-retry>Retry</button></div>
-          <p class="c-identity hidden" id="c-identity"></p>
           <p class="text-xs text-muted">Comment mode: click a component to add a comment · Tab to pick with the keyboard</p>
         </div>
         <div id="c-list" class="c-list"></div>
@@ -852,8 +852,14 @@
     const statusLabel = st => st === 'done' ? 'Done' : st === 'answered' ? 'Answered' : 'Open';
     function startDraft(d) {
       if (!current) return;
-      const same = draft && draft.component?.selector === d.component?.selector;
-      if (draft && draft.text.trim() && !same) { draft.error = 'Add or cancel this comment first.'; renderComments(); return; }
+      const sameScreen = draft && draft.screen === d.screen;
+      const sameComponent = sameScreen && draft.component?.selector === d.component?.selector &&
+        (draft.component?.id || null) === (d.component?.id || null);
+      if (sameComponent) {
+        setTimeout(() => (document.querySelector('[data-draft=name]') || document.querySelector('[data-draft] textarea'))?.focus(), 0);
+        return;
+      }
+      if (draft && draft.text.trim()) { draft.error = 'Add or cancel this comment first.'; renderComments(); return; }
       draft = { screen: d.screen, component: d.component, x: d.x, y: d.y, text: '', type: 'Fix', error: '' };
       renderComments();
       setTimeout(() => (document.querySelector('[data-draft=name]') || document.querySelector('[data-draft] textarea'))?.focus(), 0);
@@ -894,11 +900,11 @@
       const replies = shown.map(r => `<li class="c-reply-item"><b>${escHtml(r.author)}</b> <time datetime="${escHtml(r.at || '')}" title="${escHtml(fmtTitle(r.at))}">${escHtml(fmtAt(r.at))}</time><p>${escHtml(r.text)}</p></li>`).join('');
       const more = repliesAll.length > 2 && !expandedReplies.has(c.id);
       const nameField = FB && !FB.hasReviewer()
-        ? `<label class="c-name"><span>Your name</span><input data-mc="name" autocomplete="name" maxlength="60"><small>Shown on your comments. Leave empty for Reviewer.</small></label>` : '';
+        ? `<label class="c-name" for="reply-name-m-${escHtml(c.id)}"><span>Your name</span><input id="reply-name-m-${escHtml(c.id)}" data-mc="name" autocomplete="name" maxlength="60"><small>Shown on your comments. Leave empty for Reviewer.</small></label>` : '';
       const composer = replyOpen.has(c.id) ? `<div class="c-reply-box">
           ${nameField}
-          <textarea data-mc="reply" rows="2" maxlength="4000" placeholder="Write a reply">${escHtml(replyDrafts.get(c.id) || '')}</textarea>
-          <p class="c-error" ${replyError.get(c.id) ? '' : 'hidden'}>${escHtml(replyError.get(c.id) || '')}</p>
+          <textarea data-mc="reply" rows="2" maxlength="4000" aria-describedby="reply-err-m-${escHtml(c.id)}" aria-invalid="${replyError.get(c.id) ? 'true' : 'false'}" placeholder="Write a reply">${escHtml(replyDrafts.get(c.id) || '')}</textarea>
+          <p class="c-error" id="reply-err-m-${escHtml(c.id)}" ${replyError.get(c.id) ? '' : 'hidden'}>${escHtml(replyError.get(c.id) || '')}</p>
           <div class="c-actions"><button type="button" class="c-btn c-btn-primary" data-mc="reply-post">Post reply</button><button type="button" class="c-btn" data-mc="reply-cancel">Cancel</button></div>
         </div>` : '';
       const del = confirmDelete.has(c.id)
@@ -931,13 +937,13 @@
       if (!draft) return '';
       const comp = draft.component;
       const nameField = FB && !FB.hasReviewer()
-        ? `<label class="c-name"><span>Your name</span><input data-draft="name" autocomplete="name" maxlength="60"><small>Shown on your comments. Leave empty for Reviewer.</small></label>` : '';
+        ? `<label class="c-name" for="draft-name-m"><span>Your name</span><input id="draft-name-m" data-draft="name" autocomplete="name" maxlength="60"><small>Shown on your comments. Leave empty for Reviewer.</small></label>` : '';
       return `<div class="c-card c-draft" data-draft tabindex="-1">
         <div class="c-top"><span class="c-status draft">Draft</span><span class="c-who">${escHtml(FB ? FB.reviewer() : 'Reviewer')}</span></div>
         ${comp ? `<span class="c-anchor" data-mcomp><b>${escHtml(comp.classes && comp.classes.length ? comp.classes.join('.') : comp.tag)}</b>${comp.label ? ` · ${escHtml(comp.label)}` : ''}</span>` : ''}
         ${nameField}
-        <textarea data-draft="text" rows="2" maxlength="8000" placeholder="What should change and how">${escHtml(draft.text)}</textarea>
-        <p class="c-error" ${draft.error ? '' : 'hidden'}>${escHtml(draft.error || '')}</p>
+        <textarea data-draft="text" rows="2" maxlength="8000" aria-describedby="draft-error-m" aria-invalid="${draft.error ? 'true' : 'false'}" placeholder="What should change and how">${escHtml(draft.text)}</textarea>
+        <p class="c-error" id="draft-error-m" ${draft.error ? '' : 'hidden'}>${escHtml(draft.error || '')}</p>
         <div class="c-actions"><button type="button" class="c-btn c-btn-primary" data-draft="add">Add comment</button><button type="button" class="c-btn" data-draft="cancel">Cancel</button></div>
       </div>`;
     }
@@ -946,7 +952,7 @@
       if (!FB) { el.classList.add('hidden'); return; }
       if (identityEdit) {
         el.classList.remove('hidden');
-        el.innerHTML = `Reviewing as <input id="c-name-edit" autocomplete="name" maxlength="60" value="${escHtml(FB.reviewer())}"> <button type="button" data-identity-save>Save</button> <button type="button" data-identity-cancel>Cancel</button>`;
+        el.innerHTML = `Reviewing as <input id="c-name-edit" aria-label="Your name" autocomplete="name" maxlength="60" value="${escHtml(FB.reviewer())}"> <button type="button" data-identity-save>Save</button> <button type="button" data-identity-cancel>Cancel</button>`;
       } else if (FB.hasReviewer()) {
         el.classList.remove('hidden');
         el.innerHTML = `Reviewing as <b>${escHtml(FB.reviewer())}</b> · <button type="button" data-identity-change>Change</button>`;
@@ -973,7 +979,10 @@
         el.addEventListener('mouseenter', () => frame.contentWindow?.postMessage({ type: 'highlight', ids: [c.id] }, TARGET));
         el.addEventListener('mouseleave', () => frame.contentWindow?.postMessage({ type: 'highlight', ids: [] }, TARGET));
         el.addEventListener('focusin', ev => { if (ev.target.matches('button, input, select, textarea')) return; selectedIds = new Set([c.id]); postSelect(); });
-        el.addEventListener('keydown', ev => { if (ev.key === 'Enter' && !ev.target.matches('textarea, input, select, button')) { ev.preventDefault(); selectedIds = new Set([c.id]); postSelect(); } });
+        el.addEventListener('keydown', ev => {
+          if (ev.key === 'Enter' && !ev.target.matches('textarea, input, select, button')) { ev.preventDefault(); selectedIds = new Set([c.id]); postSelect(); }
+          else if (ev.key === ' ' && !ev.target.matches('textarea, input, select, button')) ev.preventDefault();
+        });
         const ta = el.querySelector('[data-mc=text]');
         ta.oninput = () => { if (!ta.value.trim()) return; c.text = ta.value; if (FB) FB.touch(c); saveComments(); };
         ta.onblur = () => { if (!ta.value.trim()) ta.value = c.text; };
@@ -1008,9 +1017,15 @@
         const less = el.querySelector('[data-mc=less]');
         if (less) less.onclick = () => { expandedReplies.delete(c.id); renderComments(); };
         const delBtn = el.querySelector('[data-mc=del]');
-        if (delBtn) delBtn.onclick = () => { confirmDelete.add(c.id); renderComments(); };
+        if (delBtn) delBtn.onclick = () => {
+          confirmDelete.add(c.id); renderComments();
+          cardFor(c.id)?.querySelector('[data-mc=del-yes]')?.focus();
+        };
         const no = el.querySelector('[data-mc=del-no]');
-        if (no) no.onclick = () => { confirmDelete.delete(c.id); renderComments(); };
+        if (no) no.onclick = () => {
+          confirmDelete.delete(c.id); renderComments();
+          cardFor(c.id)?.querySelector('[data-mc=del]')?.focus();
+        };
         const yes = el.querySelector('[data-mc=del-yes]');
         if (yes) yes.onclick = () => {
           if (FB) FB.remove(c); else c.deleted = true;
@@ -1092,14 +1107,17 @@
         <p>They are added to feedback/mock.json. Comments without an author show Reviewer. Comments with the same id are updated, not duplicated.</p>
         <div class="c-actions"><button type="button" class="c-btn c-btn-primary" data-import-go>Import comments</button><button type="button" class="c-btn" data-import-cancel>Cancel</button></div>`;
       box.classList.remove('hidden');
+      box.querySelector('[data-import-go]')?.focus();
     };
-    document.addEventListener('click', e => {
+    document.addEventListener('click', async e => {
       const go = e.target.closest('[data-import-go]');
       if (go && FB) {
         go.setAttribute('aria-busy', 'true');
-        const n = FB.importLocal();
+        const res = await FB.importLocal();
         $('c-import-confirm').classList.add('hidden');
-        footStatus(n ? `${n} comment${n === 1 ? '' : 's'} imported.` : 'Nothing to import.');
+        if (res.ok && res.count) footStatus(`${res.count} comment${res.count === 1 ? '' : 's'} imported.`);
+        else if (res.ok) footStatus('Nothing to import.');
+        else footStatus('Could not save. Try again.');
         renderComments(); postPins();
         return;
       }
@@ -1195,6 +1213,12 @@
     $('tb-toggle').onclick = () => { const c = tb.classList.toggle('collapsed'); $('tb-toggle').textContent = c ? '▸' : '▾'; $('tb-toggle').setAttribute('aria-expanded', String(!c)); };
     document.addEventListener('keydown', e => {
       if (e.target.closest('select,input,textarea')) return;
+      if (e.key === 'Escape' && confirmDelete.size) {
+        const id = [...confirmDelete][0]; confirmDelete.clear(); renderComments();
+        cardFor(id)?.querySelector('[data-mc=del]')?.focus();
+        e.preventDefault();
+        return;
+      }
       if (e.key === 'ArrowRight') step(1);
       if (e.key === 'ArrowLeft') step(-1);
       if (e.key === 'c' || e.key === 'C') $('c-mode').click();

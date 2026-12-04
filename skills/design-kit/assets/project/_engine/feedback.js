@@ -237,6 +237,7 @@
     const remoteRev = Number.isInteger(doc.revision) ? doc.revision : 0;
     state.loading = false;
     state.remoteIds = new Set(remote.map(c => c.id));
+    updateImportButtons();
     const needsPush = state.mode === 'shared' && !state.readOnly && localOnly(remote);
     const merged = mergeLists(state.comments, remote);
     replace(merged);
@@ -255,7 +256,7 @@
       const r = await fetch(`/_feedback/${state.page}.json`, { cache: 'no-store' });
       if (r.ok) handleRemote(await r.json());
     } catch { /* local fallback: keep the browser copy, never lose it */ }
-    finally { state.inflight = false; state.loading = false; changed(); }
+    finally { state.inflight = false; state.loading = false; updateImportButtons(); changed(); }
   }
 
   async function push(list) {
@@ -373,14 +374,18 @@
     save();
   }
 
-  function importLocal() {
+  async function importLocal() {
+    if (state.mode !== 'shared' || state.readOnly) return { ok: false, count: 0 };
     const local = readLocal();
-    if (!local.length) return 0;
-    const merged = mergeLists(state.comments, local);
-    replace(merged);
-    save();
+    const only = local.filter(c => !isDeleted(c) && !state.remoteIds.has(c.id));
+    if (!only.length) return { ok: true, count: 0 };
+    replace(mergeLists(state.comments, local));
+    state.allowWrite = true;
+    writeLocal();
     changed();
-    return local.filter(c => !isDeleted(c)).length;
+    const ok = await push(state.comments.slice());
+    updateImportButtons();
+    return { ok, count: ok ? only.length : 0 };
   }
 
   function init(opts) {
@@ -416,6 +421,7 @@
           if (!j || !j.ok || (j.version && j.version !== VERSION)) return; // no server: stay local, no retry
           state.mode = 'shared';
           renderBadge('shared');
+          updateImportButtons();
           pull();
           state.pollTimer = setInterval(() => {
             if (document.visibilityState === 'visible' && !state.dirty) pull();

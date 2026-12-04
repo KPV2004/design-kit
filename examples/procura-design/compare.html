@@ -83,8 +83,9 @@
   .box.removed { border-color: var(--removed); background: var(--removed-bg); }
   .box.moved { border-color: var(--moved); background: var(--moved-bg); }
   .box.resized { border-color: var(--resized); background: var(--resized-bg); }
-  .box:hover, .box:focus-visible, .box[aria-pressed="true"] { border-width: 3px; background: color-mix(in srgb, currentColor 6%, transparent); }
-  .box[aria-pressed="true"] { box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 20%, transparent); }
+  .box:hover, .box:focus-visible { border-width: 3px; background: color-mix(in srgb, currentColor 18%, transparent); }
+  .box[aria-pressed="true"] { border-width: 3px; background: color-mix(in srgb, currentColor 18%, transparent); box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 12%, transparent); }
+  .box.added { z-index: 1; } .box.removed { z-index: 2; } .box.moved { z-index: 3; } .box.resized { z-index: 4; }
   .empty { margin: 32px auto; max-width: 480px; padding: 40px 24px; text-align: center; background: var(--bg-surface); border: 1px dashed var(--border); border-radius: 8px; }
   .empty h2 { margin: 0 0 8px; font-size: 17px; }
   .empty p { margin: 0; color: var(--muted); font-size: 14px; }
@@ -96,7 +97,7 @@
   .slider-clip { position: absolute; inset-block: 0; left: 0; width: 50%; overflow: hidden; }
   .slider-clip img { position: absolute; inset-block: 0; left: 0; height: auto; width: var(--stage-width, 100%); }
   .slider-line { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .55); }
-  .slider-grip { position: absolute; top: 50%; width: 32px; height: 32px; transform: translate(-50%, -50%); border-radius: 50%; background: #fff; border: 1px solid #283233; box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }
+  .slider-grip { position: absolute; top: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); border-radius: 50%; background: #fff; border: 1px solid #283233; box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }
   .slider-tag { position: absolute; top: 8px; padding: 2px 6px; border-radius: 4px; background: rgba(16, 26, 28, .7); color: #fff; font-size: 11px; font-weight: 600; }
   .slider-tag.a { left: 8px; } .slider-tag.b { right: 8px; }
   .slider-hint { margin: 8px 0 0; text-align: center; font-size: 12px; color: var(--muted); }
@@ -627,7 +628,7 @@
   }
 
   function setSplit(value) {
-    state.split = value;
+    state.split = Math.max(0, Math.min(100, Number(value) || 0));
     applySplit();
   }
 
@@ -644,6 +645,12 @@
     const [aRes, bRes] = await Promise.all([loadBoxes(state.a), loadBoxes(state.b)]);
     const a = aRes.data ? frameAt(aRes.data, state.page, state.screen, state.device) : null;
     const b = bRes.data ? frameAt(bRes.data, state.page, state.screen, state.device) : null;
+    // The image can exist even when boxes.js is missing/unreadable: the version
+    // index lists the screen, so show the PNG and hide only the overlays.
+    const aListed = screensFor(versions.find(v => v.version === state.a), state.page).includes(state.screen);
+    const bListed = screensFor(versions.find(v => v.version === state.b), state.page).includes(state.screen);
+    const aShow = Boolean(a) || aListed;
+    const bShow = Boolean(b) || bListed;
 
     if (!state.screens.length) {
       showEmpty("No screens in " + (PAGE_LABEL[state.page] || state.page) + " for these versions.",
@@ -667,7 +674,7 @@
     if (aRes.state !== "ok") missing.push("A");
     if (bRes.state !== "ok") missing.push("B");
     if (aRes.state === "unreadable" || bRes.state === "unreadable") {
-      banner("Change highlights are off — boxes.json could not be read.");
+      banner("Change highlights are off — boxes could not be read.");
     } else if (missing.length === 2) {
       banner("No component boxes for A and B. Images still compare; change highlights are off.");
     } else if (missing.length === 1) {
@@ -683,11 +690,11 @@
     const altA = "A · " + state.a + " · " + state.screen + " · " + DEVICE_LABEL[state.device];
     const altB = "B · " + state.b + " · " + state.screen + " · " + DEVICE_LABEL[state.device];
 
-    note($("note-a"), a ? "" : "This screen is not in A.");
-    note($("note-b"), b ? "" : "This screen is not in B.");
-    if (a) setImage($("img-a"), assetPath(state.a, state.page, state.screen, state.device), altA, $("note-a"));
+    note($("note-a"), aShow ? "" : "This screen is not in A.");
+    note($("note-b"), bShow ? "" : "This screen is not in B.");
+    if (aShow) setImage($("img-a"), assetPath(state.a, state.page, state.screen, state.device), altA, $("note-a"));
     else $("img-a").hidden = true;
-    if (b) setImage($("img-b"), assetPath(state.b, state.page, state.screen, state.device), altB, $("note-b"));
+    if (bShow) setImage($("img-b"), assetPath(state.b, state.page, state.screen, state.device), altB, $("note-b"));
     else $("img-b").hidden = true;
     $("img-a").parentElement.querySelector(".boxes").hidden = !a || same || !state.show;
     $("img-b").parentElement.querySelector(".boxes").hidden = !b || same || !state.show;
@@ -704,16 +711,12 @@
 
     if (a) renderBoxes($("boxes-a"), entries, "a", a.frame); else $("boxes-a").textContent = "";
     if (b) renderBoxes($("boxes-b"), entries, "b", b.frame); else $("boxes-b").textContent = "";
-    if (aRes.state === "ok" && bRes.state === "ok" && a && b) {
-      $("s-img-a").hidden = false; $("s-img-b").hidden = false;
-      setImage($("s-img-a"), assetPath(state.a, state.page, state.screen, state.device), altA);
-      setImage($("s-img-b"), assetPath(state.b, state.page, state.screen, state.device), altB);
-      renderBoxes($("s-boxes-a"), same ? [] : entries, "a", a.frame);
-      renderBoxes($("s-boxes-b"), same ? [] : entries, "b", b.frame);
-    } else {
-      $("s-img-a").hidden = true; $("s-img-b").hidden = true;
-      $("s-boxes-a").textContent = ""; $("s-boxes-b").textContent = "";
-    }
+    if (aShow) setImage($("s-img-a"), assetPath(state.a, state.page, state.screen, state.device), altA);
+    else $("s-img-a").hidden = true;
+    if (bShow) setImage($("s-img-b"), assetPath(state.b, state.page, state.screen, state.device), altB);
+    else $("s-img-b").hidden = true;
+    if (a) renderBoxes($("s-boxes-a"), same ? [] : entries, "a", a.frame); else $("s-boxes-a").textContent = "";
+    if (b) renderBoxes($("s-boxes-b"), same ? [] : entries, "b", b.frame); else $("s-boxes-b").textContent = "";
     applySplit();
     renderChanges(entries);
     $("changes").hidden = !state.show;

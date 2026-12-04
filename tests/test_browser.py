@@ -763,12 +763,14 @@ def shared_checks(browser, root):
         pa.bring_to_front()
         pa.evaluate("DesignKitFeedback.refreshImport()")
         pa.wait_for_selector('#s-import:not(.hidden)', timeout=5000)
+        check('(1)' in pa.inner_text('#s-import'), 'the import count is not local-only')
         pa.click('#s-import')
         pa.wait_for_selector('#s-import-confirm:not(.hidden)', timeout=5000)
         check('Import' in pa.inner_text('#s-import-confirm'), 'Import has no inline confirm')
         pa.click('[data-import-go]'); pa.wait_for_timeout(1200)
         d = wait_doc(lambda d: any(c.get('id') == 'legacy-import-1' for c in d.get('comments', [])))
         check(d is not None, 'Import browser comments did not write the comment')
+        check('1 comment imported.' in pa.inner_text('#s-foot-status'), 'the import success message is missing after the PUT')
 
         # 375 in shared mode: one Comments button, the sheet opens, no page overflow.
         pa.set_viewport_size({'width': 375, 'height': 812}); pa.wait_for_timeout(500)
