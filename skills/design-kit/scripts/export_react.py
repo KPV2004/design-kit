@@ -131,7 +131,7 @@ def parse_mapping(design_text: str) -> tuple[list[dict], bool]:
         cells = [c.strip() for c in line.strip("|").split("|")]
         if len(cells) < 3 or cells[0].lower().startswith("design component"):
             continue
-        classes = [c for c in re.findall(r"[mw]k-[A-Za-z0-9_-]+", cells[0])]
+        classes = [c.rstrip("*") + ("*" if c.endswith("*") else "") for c in re.findall(r"[mw]k-[A-Za-z0-9_*-]+", cells[0])]
         if not classes:
             continue
         code_cell = cells[1]
@@ -172,11 +172,24 @@ def source_spec(row: dict) -> tuple[str, str]:
     return "package", source
 
 
+def row_matches(node: Node, row: dict) -> bool:
+    """A row matches when every class is on the element; a trailing * is a
+    prefix, so `mk-badge-*` matches `mk-badge mk-badge-warning`."""
+    have = node.classes
+    for wanted in row["classes"]:
+        if wanted.endswith("*"):
+            prefix = wanted[:-1].rstrip("-")
+            if not any(cls == prefix or cls.startswith(prefix + "-") or cls.startswith(wanted[:-1]) for cls in have):
+                return False
+        elif wanted not in have:
+            return False
+    return True
+
+
 def match_row(node: Node, rows: list[dict]) -> dict | None:
-    have = set(node.classes)
     best = None
     for row in rows:
-        if all(cls in have for cls in row["classes"]):
+        if row_matches(node, row):
             if best is None or len(row["classes"]) > len(best["classes"]):
                 best = row
     return best
@@ -445,10 +458,21 @@ and configure the same `@/` alias (Next's default).
 ## Known limits
 
 - `data-state` becomes a `state` prop on the screen with the first state as
-  markup; other states are listed in a comment.
+  markup; other states are listed in a comment and are not exported as
+  separate files.
 - Mapped components drop `mk-*` classes; code without a Source keeps them in a
-  generated component under `components/`.
-- Buttons and links keep their text as `copy.*` constants at the top of the file.
+  generated component under `components/` with a restyle TODO.
+- §5.1 rows that span several elements (`mk-field` + `mk-label` + `mk-input`,
+  dialog scrim + modal) do not map automatically: no single element carries
+  every class, so that markup stays as-is with its `mk-*` classes.
+- Only the props written in the Code component cell and size (sm/lg) from the
+  class are applied; the free-text Props column is not interpreted beyond that.
+- A component with several child components in one row (for example
+  `ToggleGroup` + `ToggleGroupItem`) is exported with the first tag; check the
+  nesting before use.
+- This is starter code: no data fetching, interactions are `TODO(engine)`,
+  accessibility and behaviour still need a review, and the output is not built
+  by CI (only the Python structural check runs there).
 """
 
 
@@ -564,11 +588,17 @@ def run(root: Path, out: Path, alias: str) -> int:
     manifest_screens = []
     used_generated: set[str] = set()
     screen_files: list[Path] = []
+    used_names: dict[str, int] = {}
     for screen in screens:
         renderer = Renderer(rows, alias, generated)
         imports: set[str] = set()
         screen_id = (screen.attrs.get("id") or "screen").split(":")[0]
         name = pascal(screen_id)
+        if name in used_names:
+            used_names[name] += 1
+            name = f"{name}{used_names[name]}"
+        else:
+            used_names[name] = 1
         # First pass renders and collects generated components and imports.
         content = render_screen(screen, renderer, imports, used_generated)
         for row_key, row in renderer.used_rows.items():

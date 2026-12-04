@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import re
 import tempfile
 import unittest
 from contextlib import redirect_stderr
@@ -29,7 +30,7 @@ DESIGN = """# Demo design
 | Design component | Code component | Source | Props / variants | Notes |
 |---|---|---|---|---|
 | `mk-btn mk-btn-primary` | `<Button variant="default">` | shadcn/ui `components/ui/button` | `mk-btn-sm` → size sm | one per view |
-| `mk-badge` | `<StatusBadge>` | `src/components/status-badge.tsx` | | text + dot |
+| `mk-badge-*` | `<StatusBadge>` | `src/components/status-badge.tsx` | | text + dot |
 | `mk-card` | `<Card>` | TBD | | |
 """
 
@@ -40,6 +41,7 @@ MOCK = """<!doctype html>
     <button class="mk-btn mk-btn-primary mk-btn-sm w-full" type="button"
             onclick="showScreen('other:mock')">New order</button>
     <span class="mk-badge mk-badge-success">Approved</span>
+    <span class="mk-badge">Plain badge</span>
     <label for="q" class="mk-label" style="margin-top: 4px">Search</label>
     <input id="q" class="mk-input" placeholder="Search here" value="PO-1">
     <img src="x.png" alt="Logo">
@@ -90,6 +92,8 @@ class ExportReactTest(unittest.TestCase):
         screen = (self.out / "screens" / "DemoList.tsx").read_text(encoding="utf-8")
         self.assertIn('import { Button } from "@/components/ui/button";', screen)
         self.assertIn('import { StatusBadge } from "@/components/status-badge";', screen)
+        self.assertNotIn("mk-badge", screen)
+        self.assertEqual(screen.count("<StatusBadge>"), 2)
         self.assertIn('import { Card } from "../components/Card";', screen)
         self.assertIn('variant="default"', screen)
         self.assertIn('size="sm"', screen)
@@ -104,6 +108,9 @@ class ExportReactTest(unittest.TestCase):
         self.assertIn("TODO(engine): onclick", screen)
         self.assertIn("const copy = {", screen)
         self.assertIn("{copy.t1}", screen)
+        # A mapped element keeps its children and text.
+        self.assertRegex(screen, re.compile(r"<Button[^>]*>.*\{copy\.t1\}", re.S))
+        self.assertRegex(screen, r'<img src="x.png" alt=\{copy\.t\d+\} />')
         self.assertIn("data-state={state}", screen)
         self.assertIn("// states: empty", screen)
         self.assertNotIn("className=\"anno\"", screen)
@@ -146,6 +153,27 @@ class ExportReactTest(unittest.TestCase):
         self.assertIn("mk-btn", screen)
         self.assertNotIn('import { Button }', screen)
 
+    def test_wildcard_row_matches_base_and_variant_classes(self):
+        rows, _ = export.parse_mapping(DESIGN)
+        badge = next(row for row in rows if "mk-badge-*" in row["classes"])
+        node = export.Node("span", {"class": "mk-badge"})
+        self.assertEqual(export.match_row(node, [badge])["component"], "StatusBadge")
+        node = export.Node("span", {"class": "mk-badge mk-badge-danger"})
+        self.assertEqual(export.match_row(node, [badge])["component"], "StatusBadge")
+
+    def test_screen_names_do_not_collide(self):
+        (self.root / "mock.html").write_text(
+            """<!doctype html><body>
+            <section class="screen" id="a-b:mock"><div class="mk-card">One</div></section>
+            <section class="screen" id="a_b:mock"><div class="mk-card">Two</div></section>
+            </body></html>""",
+            encoding="utf-8",
+        )
+        code, err = self.run_export()
+        self.assertEqual(code, 0, err)
+        self.assertTrue((self.out / "screens" / "AB.tsx").exists())
+        self.assertTrue((self.out / "screens" / "AB2.tsx").exists())
+
     def test_real_example_exports(self):
         self.out = Path(self.tmp.name) / "example-out"
         stderr = StringIO()
@@ -162,6 +190,8 @@ class ExportReactTest(unittest.TestCase):
         self.assertNotIn("onclick=", text)
         self.assertNotIn("<script", text)
         self.assertIn('variant="default"', text)
+        self.assertIn("StatusBadge", text)
+        self.assertNotIn("mk-badge", text)
         files = screens + sorted((self.out / "components").glob("*.tsx"))
         self.assertEqual(export.structural_errors(files), [])
 
