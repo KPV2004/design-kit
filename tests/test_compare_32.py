@@ -1,7 +1,7 @@
-"""Tests for the F2 version compare page (compare.html).
+"""Tests for the F2 version compare page (compare.html, UI spec 3.2 §2).
 
 Structural checks always run. Browser checks need Playwright (Chromium); they
-are skipped with a message when it is not installed, like test_browser.py.
+skip with a message when it is not installed, like test_browser.py.
 """
 
 import base64
@@ -22,7 +22,8 @@ def box(component, x, y, w=100, h=30):
 
 
 def comp(cid=None, classes=None, label="", data=None):
-    return {"tag": "button", "id": cid, "classes": classes or ["mk-btn"], "data": data or {}, "label": label, "selector": "#" + (cid or "x")}
+    return {"tag": "button", "id": cid, "classes": classes or ["mk-btn"], "data": data or {},
+            "label": label, "selector": "#" + (cid or "x")}
 
 
 A_BOXES = [
@@ -44,7 +45,7 @@ B_BOXES = [
 ]
 
 
-def write_project(root: Path, versions, boxes, index_js=None):
+def write_project(root: Path, versions, boxes, index_js=None, write_all_boxes=True):
     (root / "versions").mkdir(parents=True, exist_ok=True)
     if index_js is None:
         index_js = "window.DESIGN_KIT_VERSIONS = " + json.dumps(versions) + ";\n"
@@ -52,9 +53,7 @@ def write_project(root: Path, versions, boxes, index_js=None):
     for version, data in boxes.items():
         folder = root / "versions" / version
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / "boxes.js").write_text(
-            "window.DESIGN_KIT_BOXES = " + json.dumps(data) + ";\n", encoding="utf-8"
-        )
+        (folder / "boxes.js").write_text("window.DESIGN_KIT_BOXES = " + json.dumps(data) + ";\n", encoding="utf-8")
         for page in data.get("pages", {}):
             (folder / page).mkdir(exist_ok=True)
             for screen, devices in data["pages"][page].items():
@@ -62,19 +61,21 @@ def write_project(root: Path, versions, boxes, index_js=None):
                     (folder / page / f"{screen}-{device}.png").write_bytes(PNG)
 
 
-def boxes_for(version, a_list, b_list=None):
+def boxes_for(version, a_list):
     return {
         "version": version,
         "designVersion": version,
-        "pages": {
-            "wireframes": {
-                "po-list": {
-                    "desktop": {"frame": {"w": 1280, "h": 900}, "boxes": a_list},
-                    "mobile": {"frame": {"w": 375, "h": 812}, "boxes": []},
-                }
-            }
-        },
+        "pages": {"wireframes": {"po-list": {
+            "desktop": {"frame": {"w": 1280, "h": 900}, "boxes": a_list},
+            "mobile": {"frame": {"w": 375, "h": 812}, "boxes": []},
+        }}},
     }
+
+
+INDEX = [
+    {"version": "1.0", "pages": {"wireframes": ["po-list"]}},
+    {"version": "1.1", "pages": {"wireframes": ["po-list"]}},
+]
 
 
 class StructuralTest(unittest.TestCase):
@@ -83,11 +84,23 @@ class StructuralTest(unittest.TestCase):
 
     def test_required_controls_and_regions(self):
         for marker in (
-            'id="ver-a"', 'id="ver-b"', 'id="page"', 'id="screen"', 'id="device"',
-            'id="mode"', 'id="slider"', 'id="slider-view"',
-            'id="empty"', 'id="status"', 'aria-live="polite"', 'class="legend"',
+            'id="ver-a"', 'id="ver-b"', 'id="page-seg"', 'id="device-seg"', 'id="view-seg"',
+            'id="screen"', 'id="show-changes"', 'id="slider-stage"', 'role="slider"',
+            'id="empty"', 'id="banner"', 'id="changes"', 'class="legend"', 'aria-label="Compare options"',
         ):
             self.assertIn(marker, self.html)
+
+    def test_all_copy_is_english_and_matches_the_spec(self):
+        for text in (
+            "Compare versions", "Version A", "Version B", "Wireframes", "Mock",
+            "Desktop", "Mobile", "Side by side", "Slider", "Show changes",
+            "Added", "Removed", "Moved", "Resized", "Moved over 8 px · Resized over 4 px",
+            "Pick two different versions to see changes.",
+            "No changes between A and B.",
+            "Take a snapshot to create the first one, then reload this page.",
+            "No component boxes for A and B. Images still compare; change highlights are off.",
+        ):
+            self.assertIn(text, self.html)
 
     def test_works_from_file_without_fetch(self):
         self.assertNotIn("fetch(", self.html)
@@ -96,13 +109,13 @@ class StructuralTest(unittest.TestCase):
         self.assertNotIn("https://", self.html)
 
     def test_no_inline_event_handlers(self):
-        for name in ("onclick", "onchange", "onload=", "onerror="):
+        for name in ("onclick=", "onchange=", "onload=", "onerror="):
             self.assertNotIn(" " + name, self.html.lower())
 
-    def test_viewport_and_english_copy(self):
+    def test_viewport_and_tolerances(self):
         self.assertIn('name="viewport"', self.html)
-        self.assertIn("Compare design versions", self.html)
-        self.assertIn("Run python3 _tools/snapshot.py", self.html)
+        self.assertIn("MOVE_PX = 8", self.html)
+        self.assertIn("SIZE_PX = 4", self.html)
 
     def test_example_copy_is_identical(self):
         example = ROOT / "examples" / "procura-design" / "compare.html"
@@ -114,20 +127,12 @@ class CompareBrowserTest(unittest.TestCase):
     def setUpClass(cls):
         try:
             from playwright.sync_api import sync_playwright  # noqa: F401
-        except ImportError as exc:  # pragma: no cover - machine without playwright
+        except ImportError as exc:  # pragma: no cover
             raise unittest.SkipTest("playwright is not installed") from exc
         cls.tmp = tempfile.TemporaryDirectory()
         cls.root = Path(cls.tmp.name)
         (cls.root / "compare.html").write_text(COMPARE.read_text(encoding="utf-8"), encoding="utf-8")
-        write_project(
-            cls.root,
-            [{"version": "1.0", "pages": {"wireframes": ["po-list"]}},
-             {"version": "1.1", "pages": {"wireframes": ["po-list"]}}],
-            {"1.0": boxes_for("1.0", A_BOXES), "1.1": boxes_for("1.1", B_BOXES)},
-        )
-        cls.empty_root = Path(cls.tmp.name) / "empty"
-        cls.empty_root.mkdir()
-        (cls.empty_root / "compare.html").write_text(COMPARE.read_text(encoding="utf-8"), encoding="utf-8")
+        write_project(cls.root, INDEX, {"1.0": boxes_for("1.0", A_BOXES), "1.1": boxes_for("1.1", B_BOXES)})
 
     @classmethod
     def tearDownClass(cls):
@@ -147,98 +152,164 @@ class CompareBrowserTest(unittest.TestCase):
         self._pw.stop()
         self.assertEqual(self.errors, [], "page errors")
 
-    def open_page(self, root=None):
+    def open_page(self, root=None, ready="() => !document.getElementById('compare').hidden"):
         page = self.page
         page.goto((root or self.root).joinpath("compare.html").as_uri())
-        page.wait_for_function("() => window.DK && document.querySelectorAll('#ver-a option').length >= 2")
+        page.wait_for_function(ready)
         return page
+
+    def project(self, name, **kwargs):
+        root = Path(self.tmp.name) / name
+        root.mkdir()
+        (root / "compare.html").write_text(COMPARE.read_text(encoding="utf-8"), encoding="utf-8")
+        write_project(root, **kwargs)
+        return root
 
     def evaluate(self, expression):
         return self.page.evaluate(expression)
 
-    def test_selects_are_filled_from_the_index(self):
+    # ------------------------------------------------------------- controls
+    def test_defaults_and_screens(self):
         page = self.open_page()
         self.assertEqual(self.evaluate("[...document.querySelectorAll('#ver-a option')].map(o => o.value)"), ["1.0", "1.1"])
         self.assertEqual(page.locator("#ver-a").input_value(), "1.0")
         self.assertEqual(page.locator("#ver-b").input_value(), "1.1")
         self.assertEqual(self.evaluate("[...document.querySelectorAll('#screen option')].map(o => o.value)"), ["po-list"])
+        self.assertEqual(self.evaluate("document.querySelector('#page-seg [data-page=\"wireframes\"]').getAttribute('aria-pressed')"), "true")
 
+    def test_hash_keeps_the_view(self):
+        page = self.open_page()
+        page.click("#view-seg button[data-view=\"slider\"]")
+        page.wait_for_function("() => !document.getElementById('slider-view').hidden")
+        page.click("#device-seg button[data-device=\"mobile\"]")
+        page.wait_for_function("() => location.hash.includes('d=mobile')")
+        self.assertIn("v=slider", self.evaluate("location.hash"))
+        self.assertIn("a=1.0", self.evaluate("location.hash"))
+        self.assertIn("b=1.1", self.evaluate("location.hash"))
+
+    # ------------------------------------------------------------ diff data
     def test_classification_of_every_status(self):
         self.open_page()
         counts = self.evaluate("""async () => {
           const a = await window.DK.loadBoxes('1.0');
           const b = await window.DK.loadBoxes('1.1');
-          const av = window.DK.frameAt(a, 'wireframes', 'po-list', 'desktop');
-          const bv = window.DK.frameAt(b, 'wireframes', 'po-list', 'desktop');
+          const av = window.DK.frameAt(a.data, 'wireframes', 'po-list', 'desktop');
+          const bv = window.DK.frameAt(b.data, 'wireframes', 'po-list', 'desktop');
           const entries = window.DK.diffBoxes(av.boxes, bv.boxes);
-          const out = {};
-          for (const e of entries) out[(e.a?.component?.id || e.b?.component?.id || 'x')] = e.status;
-          return {out, counts: window.DK.countByStatus(entries), n: entries.length};
+          const by = {};
+          for (const e of entries) by[(e.a?.component?.id || e.b?.component?.id || 'x')] = e.status;
+          const drawn = window.DK.drawnEntries(entries);
+          return {by, drawn: drawn.length, counts: window.DK.countByStatus(drawn)};
         }""")
-        self.assertEqual(counts["out"]["btn-1"], "unchanged")
-        self.assertEqual(counts["out"]["size-1"], "resized")
-        self.assertEqual(counts["out"]["move-1"], "moved")
-        self.assertEqual(counts["out"]["chg-1"], "changed")
-        self.assertEqual(counts["out"]["gone-1"], "removed")
-        self.assertEqual(counts["out"]["new-1"], "added")
-        # Two identical candidates on one side are ambiguous: no pair is made.
-        self.assertEqual(counts["n"], 9)  # 4 pairs + 3 removed + 2 added; ambiguous twins stay unpaired
-        self.assertEqual(counts["counts"]["removed"], 3)  # gone-1 and the two twins
-        self.assertEqual(counts["counts"]["added"], 2)    # new-1 and the unmatched B twin
+        self.assertEqual(counts["by"]["btn-1"], "unchanged")
+        self.assertEqual(counts["by"]["size-1"], "resized")
+        self.assertEqual(counts["by"]["move-1"], "moved")
+        self.assertEqual(counts["by"]["chg-1"], "changed")
+        self.assertEqual(counts["by"]["gone-1"], "removed")
+        self.assertEqual(counts["by"]["new-1"], "added")
+        # changed (no move/resize) is not drawn; ambiguous twins stay unpaired.
+        self.assertEqual(counts["drawn"], 7)
+        self.assertEqual(counts["counts"]["removed"], 3)
+        self.assertEqual(counts["counts"]["added"], 2)
 
-    def test_legend_counts_and_boxes_are_rendered(self):
+    def test_summary_boxes_and_changes_list(self):
         page = self.open_page()
-        page.wait_for_function("() => !document.getElementById('compare').hidden")
-        self.assertEqual(page.locator("#count-added").inner_text(), "Added 2")
-        self.assertEqual(page.locator("#count-removed").inner_text(), "Removed 3")
-        self.assertIn("Moved, resized or changed 3", page.locator("#count-changed").inner_text())
-        self.assertEqual(self.evaluate("document.querySelectorAll('#boxes-b .box').length"), 6)
-        self.assertIn("9 components compared", page.locator("#status").inner_text())
+        self.assertIn("7 changes · 2 added · 3 removed · 1 moved · 1 resized", page.locator("#summary-text").inner_text())
+        self.assertEqual(self.evaluate("document.querySelectorAll('#boxes-a .box').length"), 5)
+        self.assertEqual(self.evaluate("document.querySelectorAll('#boxes-b .box').length"), 4)
+        self.assertEqual(self.evaluate("document.querySelectorAll('#boxes-a .box.resized').length"), 1)
+        page.click("#changes summary")
+        self.assertIn("Changes (7)", page.locator("#changes-summary").inner_text())
+        self.assertEqual(self.evaluate("document.querySelectorAll('#changes-body h3').length"), 4)
+        self.assertIn("Added · Added", self.evaluate("document.querySelector('#changes-body button').textContent"))
 
-    def test_slider_mode_and_keyboard(self):
+    def test_show_changes_toggles_outlines(self):
         page = self.open_page()
-        page.select_option("#mode", "slider")
+        page.uncheck("#show-changes")
+        page.wait_for_function("() => document.querySelectorAll('.box').length === 0")
+        page.check("#show-changes")
+        page.wait_for_function("() => document.querySelectorAll('.box').length > 0")
+
+    def test_same_version_hides_outlines_and_explains(self):
+        page = self.open_page()
+        page.select_option("#ver-b", "1.0")
+        page.wait_for_function("() => document.getElementById('hint').textContent.includes('Pick two different versions')")
+        self.assertEqual(self.evaluate("document.querySelectorAll('.box').length"), 0)
+        self.assertIn("Pick two different versions", page.locator("#summary-text").inner_text())
+
+    # -------------------------------------------------------------- slider
+    def test_slider_keyboard_and_aria(self):
+        page = self.open_page()
+        page.click("#view-seg button[data-view=\"slider\"]")
         page.wait_for_function("() => !document.getElementById('slider-view').hidden")
-        slider = page.locator("#slider")
-        slider.focus()
-        before = self.evaluate("document.getElementById('s-overlay').style.clipPath")
+        stage = page.locator("#slider-stage")
+        stage.focus()
         page.keyboard.press("ArrowRight")
-        after = self.evaluate("document.getElementById('s-overlay').style.clipPath")
-        self.assertNotEqual(before, after)
-        self.assertIn("51%", after)
+        self.assertEqual(stage.get_attribute("aria-valuenow"), "52")
+        self.assertEqual(stage.get_attribute("aria-valuetext"), "A 52% · B 48%")
+        page.keyboard.press("PageUp")
+        self.assertEqual(stage.get_attribute("aria-valuenow"), "62")
+        page.keyboard.press("End")
+        self.assertEqual(stage.get_attribute("aria-valuenow"), "100")
+        self.assertEqual(self.evaluate("document.getElementById('slider-clip').style.width"), "100%")
 
+    # --------------------------------------------------------------- states
     def test_375_has_no_horizontal_overflow(self):
         page = self.page
         page.set_viewport_size({"width": 375, "height": 812})
         self.open_page()
-        page.wait_for_function("() => !document.getElementById('compare').hidden")
-        overflow = self.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
-        self.assertLessEqual(overflow, 0)
+        self.assertLessEqual(self.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth"), 0)
+        self.assertTrue(page.locator("#more-summary").is_visible())
+        self.assertFalse(page.locator("#screen").is_visible())
+        page.click("#more-summary")
+        page.wait_for_function("() => document.getElementById('more-details').open")
+        self.assertTrue(page.locator("#screen").is_visible())
+        self.assertLessEqual(self.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth"), 0)
+        page.click("#view-seg button[data-view=\"slider\"]")
+        page.wait_for_function("() => !document.getElementById('slider-view').hidden")
+        self.assertLessEqual(self.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth"), 0)
 
-    def test_empty_state_without_versions(self):
-        page = self.page
-        page.goto(self.empty_root.joinpath("compare.html").as_uri())
+    def test_empty_without_versions(self):
+        root = Path(self.tmp.name) / "none"
+        root.mkdir()
+        (root / "compare.html").write_text(COMPARE.read_text(encoding="utf-8"), encoding="utf-8")
+        page = self.open_page(root, ready="() => !document.getElementById('empty').hidden")
+        self.assertEqual(page.locator("#empty-title").inner_text(), "No versions yet")
+        self.assertIn("Take a snapshot", page.locator("#empty-text").inner_text())
+
+    def test_empty_with_one_version(self):
+        root = self.project("single", versions=[{"version": "1.0"}], boxes={"1.0": boxes_for("1.0", A_BOXES)})
+        page = self.open_page(root, ready="() => !document.getElementById('empty').hidden")
+        self.assertEqual(page.locator("#empty-title").inner_text(), "Only one version to compare")
+
+    def test_missing_boxes_shows_a_banner_and_still_compares_images(self):
+        root = self.project("noboxes", versions=INDEX, boxes={"1.0": boxes_for("1.0", A_BOXES)})
+        page = self.open_page(root)
+        page.wait_for_function("() => document.getElementById('banner').textContent.length > 0")
+        self.assertIn("No component boxes for B.", page.locator("#banner").inner_text())
+        self.assertEqual(self.evaluate("document.querySelectorAll('.box').length"), 0)
+
+    def test_default_screen_skips_listed_screens_without_a_capture(self):
+        index = [
+            {"version": "1.0", "pages": {"mock": ["design-system", "po-list"]}},
+            {"version": "1.1", "pages": {"mock": ["design-system", "po-list"]}},
+        ]
+        a = boxes_for("1.0", A_BOXES)
+        b = boxes_for("1.1", B_BOXES)
+        # The mock page only captured po-list, though design-system is listed first.
+        for data in (a, b):
+            data["pages"]["mock"] = {"po-list": data["pages"]["wireframes"]["po-list"]}
+        root = self.project("skip-screen", versions=index, boxes={"1.0": a, "1.1": b})
+        page = self.open_page(root)
+        self.assertEqual(page.locator("#screen").input_value(), "po-list")
+        self.assertIn("7 changes", page.locator("#summary-text").inner_text())
+
+    def test_page_without_screens_shows_the_page_empty_state(self):
+        page = self.open_page()
+        page.click("#page-seg button[data-page=\"mock\"]")
         page.wait_for_function("() => !document.getElementById('empty').hidden")
-        self.assertIn("snapshot.py", page.locator("#empty-text").inner_text())
-
-    def test_single_version_state(self):
-        root = Path(self.tmp.name) / "single"
-        root.mkdir()
-        (root / "compare.html").write_text(COMPARE.read_text(encoding="utf-8"), encoding="utf-8")
-        write_project(root, [{"version": "1.0"}], {"1.0": boxes_for("1.0", A_BOXES)})
-        self.page.goto(root.joinpath("compare.html").as_uri())
-        self.page.wait_for_function("() => !document.getElementById('empty').hidden")
-        self.assertIn("two captures", self.page.locator("#empty-text").inner_text() + self.page.locator("#empty-title").inner_text())
-
-    def test_missing_boxes_state(self):
-        root = Path(self.tmp.name) / "noboxes"
-        root.mkdir()
-        (root / "compare.html").write_text(COMPARE.read_text(encoding="utf-8"), encoding="utf-8")
-        write_project(root, [{"version": "1.0"}, {"version": "1.1"}], {"1.0": boxes_for("1.0", A_BOXES)})
-        self.page.goto(root.joinpath("compare.html").as_uri())
-        self.page.wait_for_function("() => !document.getElementById('empty').hidden", timeout=5000)
-        self.assertIn("boxes.json",
-                      self.page.locator("#empty-title").inner_text() + " " + self.page.locator("#empty-text").inner_text())
+        self.assertIn("No screens in Mock for these versions.", page.locator("#empty-title").inner_text())
+        self.assertIn("Take a snapshot of this page.", page.locator("#empty-text").inner_text())
 
 
 if __name__ == "__main__":
