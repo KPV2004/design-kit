@@ -79,14 +79,14 @@
   .pane-note { padding: 32px 16px; text-align: center; color: var(--muted); font-size: 13px; }
   .boxes { position: absolute; inset: 0; }
   .box { position: absolute; padding: 0; background: transparent; border: 2px solid transparent; border-radius: 2px; box-shadow: 0 0 0 1px var(--halo); pointer-events: auto; cursor: pointer; }
-  .box.added { border-color: var(--added); background: var(--added-bg); }
-  .box.removed { border-color: var(--removed); background: var(--removed-bg); }
-  .box.moved { border-color: var(--moved); background: var(--moved-bg); }
-  .box.resized { border-color: var(--resized); background: var(--resized-bg); }
-  .box:hover, .box:focus-visible { border-width: 3px; background: color-mix(in srgb, currentColor 18%, transparent); }
-  .box[aria-pressed="true"] { border-width: 3px; background: color-mix(in srgb, currentColor 18%, transparent); box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 12%, transparent); }
-  .box.added { z-index: 1; } .box.removed { z-index: 2; } .box.moved { z-index: 3; } .box.resized { z-index: 4; }
-  .empty { margin: 32px auto; max-width: 480px; padding: 40px 24px; text-align: center; background: var(--bg-surface); border: 1px dashed var(--border); border-radius: 8px; }
+  .box.added { color: var(--added); border-color: var(--added); background: var(--added-bg); }
+  .box.removed { color: var(--removed); border-color: var(--removed); background: var(--removed-bg); }
+  .box.moved { color: var(--moved); border-color: var(--moved); background: var(--moved-bg); }
+  .box.resized { color: var(--resized); border-color: var(--resized); background: var(--resized-bg); }
+  .box.added { z-index: 4; } .box.removed { z-index: 3; } .box.moved { z-index: 2; } .box.resized { z-index: 1; }
+  .box:hover, .box:focus-visible { z-index: 9; border-width: 3px; background: color-mix(in srgb, currentColor 18%, transparent); }
+  .box[aria-pressed="true"] { z-index: 10; border-width: 3px; background: color-mix(in srgb, currentColor 18%, transparent); box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 12%, transparent); }
+.empty { margin: 32px auto; max-width: 480px; padding: 40px 24px; text-align: center; background: var(--bg-surface); border: 1px dashed var(--border); border-radius: 8px; }
   .empty h2 { margin: 0 0 8px; font-size: 17px; }
   .empty p { margin: 0; color: var(--muted); font-size: 14px; }
   /* slider */
@@ -96,8 +96,10 @@
   .slider-stage .overlay img { position: absolute; inset: 0; width: 100%; height: auto; }
   .slider-clip { position: absolute; inset-block: 0; left: 0; width: 50%; overflow: hidden; }
   .slider-clip img { position: absolute; inset-block: 0; left: 0; height: auto; width: var(--stage-width, 100%); }
-  .slider-line { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .55); }
-  .slider-grip { position: absolute; top: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); border-radius: 50%; background: #fff; border: 1px solid #283233; box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }
+  .slider-handle { position: absolute; top: 0; bottom: 0; width: 44px; transform: translateX(-50%); pointer-events: none; }
+  .slider-handle:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .slider-line { position: absolute; top: 0; bottom: 0; left: 50%; transform: translateX(-1px); width: 2px; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .55); }
+  .slider-grip { position: absolute; top: 50%; left: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); border-radius: 50%; background: #fff; border: 1px solid #283233; box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }
   .slider-tag { position: absolute; top: 8px; padding: 2px 6px; border-radius: 4px; background: rgba(16, 26, 28, .7); color: #fff; font-size: 11px; font-weight: 600; }
   .slider-tag.a { left: 8px; } .slider-tag.b { right: 8px; }
   .slider-hint { margin: 8px 0 0; text-align: center; font-size: 12px; color: var(--muted); }
@@ -214,16 +216,18 @@
     </div>
 
     <div id="slider-view" hidden>
-      <div class="slider-stage" id="slider-stage" role="slider" tabindex="0"
-           aria-label="Compare position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" aria-valuetext="A 50% · B 50%">
+      <div class="slider-stage" id="slider-stage">
         <img id="s-img-b" alt="">
         <div class="overlay" id="s-overlay-b"><div class="boxes" id="s-boxes-b"></div></div>
         <div class="slider-clip" id="slider-clip">
           <img id="s-img-a" alt="">
           <div class="boxes" id="s-boxes-a"></div>
         </div>
-        <div class="slider-line" id="slider-line"></div>
-        <div class="slider-grip" id="slider-grip"></div>
+        <div class="slider-handle" id="slider-handle" role="slider" tabindex="0"
+             aria-label="Compare position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" aria-valuetext="A 50% · B 50%">
+          <div class="slider-line" id="slider-line"></div>
+          <div class="slider-grip" id="slider-grip"></div>
+        </div>
         <span class="slider-tag a" aria-hidden="true">A</span>
         <span class="slider-tag b" aria-hidden="true">B</span>
       </div>
@@ -243,6 +247,7 @@
 (function () {
   const MOVE_PX = 8;
   const SIZE_PX = 4;
+  const GEOMETRY_PX = 8;
   const DRAWN = ["added", "removed", "moved", "resized"];
   const ORDER = ["added", "removed", "moved", "resized"];
   const LABEL = { added: "Added", removed: "Removed", moved: "Moved", resized: "Resized" };
@@ -343,8 +348,8 @@
     const cb = (boxB.component && boxB.component.classes) || [];
     if ((boxA.component && boxA.component.tag) !== (boxB.component && boxB.component.tag)) return false;
     if (ca.slice().sort().join(" ") !== cb.slice().sort().join(" ")) return false;
-    return Math.abs(a.x - b.x) <= MOVE_PX && Math.abs(a.y - b.y) <= MOVE_PX &&
-      Math.abs(a.w - b.w) <= SIZE_PX && Math.abs(a.h - b.h) <= SIZE_PX;
+    return Math.abs(a.x - b.x) <= GEOMETRY_PX && Math.abs(a.y - b.y) <= GEOMETRY_PX &&
+      Math.abs(a.w - b.w) <= GEOMETRY_PX && Math.abs(a.h - b.h) <= GEOMETRY_PX;
   }
 
   function geometryPairs(aList, bList) {
@@ -620,9 +625,8 @@
     $("slider-clip").style.width = value + "%";
     const stageWidth = $("slider-stage").clientWidth;
     $("slider-clip").querySelectorAll("img").forEach((img) => { img.style.width = stageWidth + "px"; });
-    $("slider-line").style.left = value + "%";
-    $("slider-grip").style.left = value + "%";
-    const slider = $("slider-stage");
+    $("slider-handle").style.left = value + "%";
+    const slider = $("slider-handle");
     slider.setAttribute("aria-valuenow", String(value));
     slider.setAttribute("aria-valuetext", "A " + value + "% · B " + (100 - value) + "%");
   }
@@ -670,15 +674,8 @@
       ? "Pick two different versions to see changes."
       : "Moved over 8 px · Resized over 4 px";
 
-    const missing = [];
-    if (aRes.state !== "ok") missing.push("A");
-    if (bRes.state !== "ok") missing.push("B");
-    if (aRes.state === "unreadable" || bRes.state === "unreadable") {
+    if (aRes.state !== "ok" || bRes.state !== "ok") {
       banner("Change highlights are off — boxes could not be read.");
-    } else if (missing.length === 2) {
-      banner("No component boxes for A and B. Images still compare; change highlights are off.");
-    } else if (missing.length === 1) {
-      banner("No component boxes for " + missing[0] + ". Images still compare; change highlights are off.");
     } else {
       banner("");
     }
@@ -846,7 +843,7 @@
   stage.addEventListener("pointerup", (event) => {
     if (stage.hasPointerCapture(event.pointerId)) stage.releasePointerCapture(event.pointerId);
   });
-  stage.addEventListener("keydown", (event) => {
+  $("slider-handle").addEventListener("keydown", (event) => {
     const step = event.shiftKey ? 10 : 2;
     let next = state.split;
     if (event.key === "ArrowLeft" || event.key === "ArrowDown") next -= step;
@@ -883,6 +880,7 @@
     MOVE_PX, SIZE_PX, DRAWN,
     versionList, loadBoxes, frameAt, screensFor,
     pairBoxes, classifyPair, diffBoxes, drawnEntries, countByStatus, summaryText,
+    setSplit, state,
   };
   init();
 })();

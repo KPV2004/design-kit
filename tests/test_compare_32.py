@@ -98,7 +98,7 @@ class StructuralTest(unittest.TestCase):
             "Pick two different versions to see changes.",
             "No changes between A and B.",
             "Take a snapshot to create the first one, then reload this page.",
-            "No component boxes for A and B. Images still compare; change highlights are off.",
+            "Change highlights are off — boxes could not be read.",
         ):
             self.assertIn(text, self.html)
 
@@ -268,6 +268,57 @@ class CompareBrowserTest(unittest.TestCase):
         self.assertNotEqual(before, after)
         self.assertEqual(after, stage)
 
+    def test_unreadable_boxes_keep_the_images_and_explain(self):
+        root = self.project("badboxes", versions=INDEX, boxes={"1.0": boxes_for("1.0", A_BOXES), "1.1": boxes_for("1.1", B_BOXES)})
+        (root / "versions" / "1.1" / "boxes.js").write_text('window.DESIGN_KIT_BOXES = {"1.1": {"pages": null}};\n', encoding="utf-8")
+        page = self.open_page(root)
+        page.wait_for_function("() => document.getElementById('banner').textContent.length > 0")
+        self.assertEqual(page.locator("#banner").inner_text(), "Change highlights are off — boxes could not be read.")
+        self.assertTrue(page.locator("#img-a").is_visible())
+        self.assertTrue(page.locator("#img-b").is_visible())
+        self.assertEqual(self.evaluate("document.querySelectorAll('.box').length"), 0)
+
+    def test_slider_role_holds_no_boxes_and_splits_clamp(self):
+        page = self.open_page()
+        self.assertEqual(self.evaluate("document.querySelectorAll('[role=\"slider\"] .box, [role=\"slider\"] button').length"), 0)
+        page.click("#view-seg button[data-view=\"slider\"]")
+        page.wait_for_function("() => !document.getElementById('slider-view').hidden")
+        page.evaluate("window.DK.setSplit(-20)")
+        handle = page.locator("#slider-handle")
+        self.assertEqual(handle.get_attribute("aria-valuenow"), "0")
+        handle.focus()
+        page.keyboard.press("ArrowRight")
+        self.assertEqual(handle.get_attribute("aria-valuenow"), "2")
+        page.evaluate("window.DK.setSplit(140)")
+        self.assertEqual(handle.get_attribute("aria-valuenow"), "100")
+        page.keyboard.press("ArrowLeft")
+        self.assertEqual(handle.get_attribute("aria-valuenow"), "98")
+
+    def test_geometry_pairs_a_small_resize(self):
+        self.open_page()
+        result = self.evaluate("""() => {
+          const a = [{component: {tag: 'button', id: null, classes: ['mk-btn'], data: {}, label: 'A', selector: 'a'}, rect: {x: 10, y: 10, w: 100, h: 30}}];
+          const b = [{component: {tag: 'button', id: null, classes: ['mk-btn'], data: {}, label: 'B', selector: 'b'}, rect: {x: 10, y: 10, w: 107, h: 30}}];
+          return window.DK.diffBoxes(a, b).map((entry) => entry.status);
+        }""")
+        self.assertEqual(result, ["resized"])
+
+    def test_outline_colour_matches_its_change_type(self):
+        page = self.open_page()
+        expected = {"added": "rgb(21, 128, 61)", "removed": "rgb(185, 28, 28)",
+                    "moved": "rgb(180, 83, 9)", "resized": "rgb(29, 78, 216)"}
+        got = self.evaluate("""() => Object.fromEntries(['added', 'removed', 'moved', 'resized'].map(
+            (status) => [status, getComputedStyle(document.querySelector('.box.' + status)).color]))""")
+        self.assertEqual(got, expected)
+
+    def test_outline_stacking_follows_the_change_type(self):
+        page = self.open_page()
+        order = self.evaluate("""() => ['added', 'removed', 'moved', 'resized'].map(
+            (status) => Number(getComputedStyle(document.querySelector('.box.' + status)).zIndex))""")
+        self.assertEqual(order, sorted(order, reverse=True))
+        page.locator(".box.added").first.click()
+        self.assertEqual(self.evaluate("getComputedStyle(document.querySelector('.box.added[aria-pressed=\"true\"]')).zIndex"), "10")
+
     def test_show_changes_toggles_outlines(self):
         page = self.open_page()
         page.uncheck("#show-changes")
@@ -287,7 +338,7 @@ class CompareBrowserTest(unittest.TestCase):
         page = self.open_page()
         page.click("#view-seg button[data-view=\"slider\"]")
         page.wait_for_function("() => !document.getElementById('slider-view').hidden")
-        stage = page.locator("#slider-stage")
+        stage = page.locator("#slider-handle")
         stage.focus()
         page.keyboard.press("ArrowRight")
         self.assertEqual(stage.get_attribute("aria-valuenow"), "52")
@@ -336,8 +387,10 @@ class CompareBrowserTest(unittest.TestCase):
         root = self.project("noboxes", versions=INDEX, boxes={"1.0": boxes_for("1.0", A_BOXES)})
         page = self.open_page(root)
         page.wait_for_function("() => document.getElementById('banner').textContent.length > 0")
-        self.assertIn("No component boxes for B.", page.locator("#banner").inner_text())
+        self.assertEqual(page.locator("#banner").inner_text(), "Change highlights are off — boxes could not be read.")
         self.assertEqual(self.evaluate("document.querySelectorAll('.box').length"), 0)
+        self.assertTrue(page.locator("#img-a").is_visible())
+        self.assertTrue(page.locator("#img-b").is_visible())
 
     def test_default_screen_skips_listed_screens_without_a_capture(self):
         index = [
