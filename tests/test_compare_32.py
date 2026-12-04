@@ -182,6 +182,12 @@ class CompareBrowserTest(unittest.TestCase):
         self.assertEqual(self.evaluate("[...document.querySelectorAll('#screen option')].map(o => o.value)"), ["po-list"])
         self.assertEqual(self.evaluate("document.querySelector('#page-seg [data-page=\"wireframes\"]').getAttribute('aria-pressed')"), "true")
 
+    def test_desktop_shows_the_options_inline_without_the_summary(self):
+        page = self.open_page()
+        self.assertFalse(page.locator("#more-summary").is_visible())
+        self.assertTrue(page.locator("#page-seg").is_visible())
+        self.assertTrue(page.locator("#view-seg").is_visible())
+
     def test_hash_keeps_the_view(self):
         page = self.open_page()
         page.click("#view-seg button[data-view=\"slider\"]")
@@ -227,6 +233,40 @@ class CompareBrowserTest(unittest.TestCase):
         self.assertIn("Changes (7)", page.locator("#changes-summary").inner_text())
         self.assertEqual(self.evaluate("document.querySelectorAll('#changes-body h3').length"), 4)
         self.assertIn("Added · Added", self.evaluate("document.querySelector('#changes-body button').textContent"))
+
+    def test_changes_list_selects_the_exact_box(self):
+        page = self.open_page()
+        page.click("#changes summary")
+        added = page.locator("#changes-body section:nth-of-type(1) button")
+        self.assertEqual(added.count(), 2)
+        added.nth(1).click()
+        pressed = page.evaluate("""() => [...document.querySelectorAll('.box[aria-pressed=\"true\"]')].map(
+            (el) => el.getAttribute('aria-label'))""")
+        self.assertEqual(pressed, ["Added · One twin"])
+
+    def test_changes_list_selects_a_visible_slider_box(self):
+        page = self.open_page()
+        page.click("#view-seg button[data-view=\"slider\"]")
+        page.wait_for_function("() => !document.getElementById('slider-view').hidden")
+        page.click("#changes summary")
+        page.locator("#changes-body section:nth-of-type(1) button").first.click()
+        state = self.evaluate("""() => ({
+          slider: document.querySelectorAll('#s-boxes-b .box[aria-pressed=\"true\"]').length,
+          side: document.querySelectorAll('#boxes-b .box[aria-pressed=\"true\"]').length,
+        })""")
+        self.assertEqual(state, {"slider": 1, "side": 0})
+
+    def test_slider_keeps_its_width_when_the_window_resizes(self):
+        page = self.open_page()
+        page.click("#view-seg button[data-view=\"slider\"]")
+        page.wait_for_function("() => !document.getElementById('slider-view').hidden")
+        before = self.evaluate("document.getElementById('slider-clip').querySelector('img').style.width")
+        page.set_viewport_size({"width": 900, "height": 800})
+        page.wait_for_timeout(50)
+        after = self.evaluate("document.getElementById('slider-clip').querySelector('img').style.width")
+        stage = self.evaluate("document.getElementById('slider-stage').clientWidth + 'px'")
+        self.assertNotEqual(before, after)
+        self.assertEqual(after, stage)
 
     def test_show_changes_toggles_outlines(self):
         page = self.open_page()

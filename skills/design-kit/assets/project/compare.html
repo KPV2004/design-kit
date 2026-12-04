@@ -114,6 +114,7 @@
   .more-body { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(150px, max-content)); align-items: end; }
   @media (min-width: 701px) {
     #more-details { display: contents; }
+    #more-details > summary { display: none; }
     .more-body { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, max-content)); align-items: end; }
   }
   @media (max-width: 700px) {
@@ -485,6 +486,8 @@
     el.type = "button";
     el.className = "box " + entry.status;
     el.dataset.status = entry.status;
+    el.dataset.key = entry.key;
+    el.dataset.side = side;
     el.setAttribute("aria-pressed", "false");
     el.setAttribute("aria-label", boxLabel(entry));
     el.title = boxLabel(entry);
@@ -594,12 +597,14 @@
         button.appendChild(swatch);
         button.appendChild(document.createTextNode(boxLabel(entry)));
         button.addEventListener("click", () => {
-          const pane = (entry.a ? "boxes-a" : "boxes-b");
-          const target = document.querySelector("#" + pane + " .box[data-status='" + key + "']");
+          const side = entry.a ? "a" : "b";
+          const pane = state.view === "side" ? "boxes-" + side : "s-boxes-" + side;
+          const target = document.querySelector("#" + pane + " .box[data-key='" + CSS.escape(entry.key) + "']");
           if (!target) return;
+          clearSelection();
+          target.setAttribute("aria-pressed", "true");
           target.focus({ preventScroll: true });
           target.scrollIntoView({ block: "center", behavior: "smooth" });
-          selectBox(target);
         });
         li.appendChild(button);
         ul.appendChild(li);
@@ -689,6 +694,10 @@
 
     let entries = [];
     if (a && b && !same) entries = drawnEntries(diffBoxes(a.boxes, b.boxes));
+    entries.forEach((entry, index) => {
+      const boxData = entry.a || entry.b;
+      entry.key = entry.status + ":" + index + ":" + componentIdentity(boxData);
+    });
     state.entries = entries;
     $("summary-text").textContent = same ? "Pick two different versions to see changes." : summaryText(entries);
     $("show-changes").disabled = aRes.state !== "ok" || bRes.state !== "ok";
@@ -709,25 +718,6 @@
     renderChanges(entries);
     $("changes").hidden = !state.show;
     writeHash();
-  }
-
-  function screensUnion() {
-    const versions = versionList();
-    const va = versions.find((v) => v.version === state.a);
-    const vb = versions.find((v) => v.version === state.b);
-    const names = new Set([...screensFor(va, state.page), ...screensFor(vb, state.page)]);
-    // A version may only be known through its boxes.js; derive once loaded.
-    for (const res of [boxCacheResolved(state.a), boxCacheResolved(state.b)]) {
-      const pages = (res && res.pages) || {};
-      for (const screen of Object.keys(pages[state.page] || {})) names.add(screen);
-    }
-    return [...names];
-  }
-
-  function boxCacheResolved(version) {
-    const promise = boxCache.get(version);
-    if (!promise || !promise.__resolved) return null;
-    return promise.__resolved;
   }
 
   function hasDevice(res, page, screen, device) {
@@ -866,6 +856,10 @@
     event.preventDefault();
     setSplit(next);
   });
+  window.addEventListener("resize", () => {
+    if (!$("slider-view").hidden) applySplit();
+  });
+
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       clearSelection();
