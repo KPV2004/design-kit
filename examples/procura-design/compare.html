@@ -674,8 +674,15 @@
       ? "Pick two different versions to see changes."
       : "Moved over 8 px · Resized over 4 px";
 
-    if (aRes.state !== "ok" || bRes.state !== "ok") {
+    const missingBoxes = [];
+    if (aRes.state === "missing") missingBoxes.push("A");
+    if (bRes.state === "missing") missingBoxes.push("B");
+    if (aRes.state === "unreadable" || bRes.state === "unreadable") {
       banner("Change highlights are off — boxes could not be read.");
+    } else if (missingBoxes.length === 2) {
+      banner("No component boxes for A and B. Images still compare; change highlights are off.");
+    } else if (missingBoxes.length === 1) {
+      banner("No component boxes for " + missingBoxes[0] + ". Images still compare; change highlights are off.");
     } else {
       banner("");
     }

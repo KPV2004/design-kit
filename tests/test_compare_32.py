@@ -99,6 +99,7 @@ class StructuralTest(unittest.TestCase):
             "No changes between A and B.",
             "Take a snapshot to create the first one, then reload this page.",
             "Change highlights are off — boxes could not be read.",
+            "No component boxes for A and B. Images still compare; change highlights are off.",
         ):
             self.assertIn(text, self.html)
 
@@ -385,12 +386,18 @@ class CompareBrowserTest(unittest.TestCase):
 
     def test_missing_boxes_shows_a_banner_and_still_compares_images(self):
         root = self.project("noboxes", versions=INDEX, boxes={"1.0": boxes_for("1.0", A_BOXES)})
+        # The 1.1 capture exists as an image but its boxes.js was not produced.
+        png = root / "versions" / "1.1" / "wireframes" / "po-list-desktop.png"
+        png.parent.mkdir(parents=True, exist_ok=True)
+        png.write_bytes(PNG)
         page = self.open_page(root)
         page.wait_for_function("() => document.getElementById('banner').textContent.length > 0")
-        self.assertEqual(page.locator("#banner").inner_text(), "Change highlights are off — boxes could not be read.")
+        self.assertEqual(page.locator("#banner").inner_text(),
+                         "No component boxes for B. Images still compare; change highlights are off.")
         self.assertEqual(self.evaluate("document.querySelectorAll('.box').length"), 0)
-        self.assertTrue(page.locator("#img-a").is_visible())
-        self.assertTrue(page.locator("#img-b").is_visible())
+        page.wait_for_function("() => document.getElementById('img-a').naturalWidth > 0 && document.getElementById('img-b').naturalWidth > 0")
+        self.assertGreater(self.evaluate("document.getElementById('img-a').naturalWidth"), 0)
+        self.assertGreater(self.evaluate("document.getElementById('img-b').naturalWidth"), 0)
 
     def test_default_screen_skips_listed_screens_without_a_capture(self):
         index = [
