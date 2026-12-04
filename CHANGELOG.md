@@ -1,7 +1,6 @@
 # Changelog
 
-## Unreleased
-
+## 3.2.0 — 2026-12-05
 ### Added
 - **Shared review panel (F1):** cards show author, `createdAt` time, status (open/answered/done; answered filters as Open) and replies; the first comment asks the reviewer name inline (no prompt); a new comment is a draft until **Add comment**; delete and import confirm inline; the mode badge shows Shared / This browser only / Save failed with Retry; Import writes only comments that are still browser-only; 3.1 browser comments migrate automatically.
 - **Shared review (F1):** `_tools/serve.py` (Python standard library) serves a project on `http://127.0.0.1:8932` and stores review comments in `feedback/<page>.json` for the `wireframes` and `mock` pages. Pages open over that address see each other's comments; a page opened from `file://` or without the server keeps the 3.1 browser-only mode and never loses local comments. Writes are atomic, a page carries a `revision` so a stale tab gets 409 instead of overwriting, deleted comments stay as tombstones, comments carry author/createdAt/updatedAt/status and replies, and 3.1 comments can be imported. A file that cannot be read or validated is copied to `<page>.json.bad-<stamp>` before a new save may replace it.
