@@ -1889,7 +1889,7 @@ A11Y_JS = r"""
   };
   const ignore = (el, rule) => {
     for (let e = el; e; e = e.parentElement) {
-      const names = (e.getAttribute('data-a11y-ignore') || '').split(/\s+/);
+      const names = (e.getAttribute('data-a11y-ignore') || '').split(/\\s+/);
       if (names.includes(rule)) {
         const why = (e.getAttribute('data-a11y-why') || '').trim();
         return { on: true, why };
@@ -2020,7 +2020,9 @@ A11Y_FOCUS_LIST_JS = "(sid) => {" + A11Y_JS + r"""
   return [...root.querySelectorAll(sel)].filter((el) => vis(el) && !el.disabled && el.getAttribute('tabindex') !== '-1').map((el, i) => {
     el.setAttribute('data-dk-focus', String(i));
     const r = el.getBoundingClientRect();
-    return { i, top: r.top, left: r.left, label: (nameOf(el) || el.tagName.toLowerCase()).slice(0, 40) };
+    const ig = ignore(el, 'tab-order');
+    return { i, top: r.top, left: r.left, label: (nameOf(el) || el.tagName.toLowerCase()).slice(0, 40),
+             ordIgnored: ig.on && Boolean(ig.why), ordNoWhy: ig.on && !ig.why };
   });
 }"""
 
@@ -2031,7 +2033,12 @@ A11Y_FOCUS_INFO_JS = """() => {
   const s = getComputedStyle(el);
   const ring = (s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 2) ||
     (s.boxShadow && s.boxShadow !== 'none');
-  return { i: Number(i), ring: Boolean(ring) };
+  let ig = { on: false, why: '' };
+  for (let e = el; e; e = e.parentElement) {
+    const names = (e.getAttribute('data-a11y-ignore') || '').split(/\\s+/);
+    if (names.includes('focus-ring')) { ig = { on: true, why: (e.getAttribute('data-a11y-why') || '').trim() }; break; }
+  }
+  return { i: Number(i), ring: Boolean(ring), ringIgnored: ig.on && Boolean(ig.why), ringNoWhy: ig.on && !ig.why };
 }"""
 
 
@@ -2076,8 +2083,9 @@ def a11y_browser_checks(files, mk_sections):
                             traps = True
                             break
                         actual.append(info['i'])
-                        if not info['ring']:
-                            warn(f'mockup "{sid}" [a11y A3]: focused control has no visible focus ring: {next(x["label"] for x in focus if x["i"] == info["i"])}')
+                        if not info['ring'] and not info.get('ringIgnored'):
+                            extra = ' (data-a11y-ignore without data-a11y-why)' if info.get('ringNoWhy') else ''
+                            warn(f'mockup "{sid}" [a11y A3]: focused control has no visible focus ring{extra}: {next(x["label"] for x in focus if x["i"] == info["i"])}')
                     missing = sorted(set(expected) - set(actual))
                     if missing:
                         labels = ', '.join(next(x['label'] for x in focus if x['i'] == i) for i in missing[:3])
@@ -2088,7 +2096,10 @@ def a11y_browser_checks(files, mk_sections):
                     prev = -1
                     for i in actual:
                         if order.get(i, -1) < prev:
-                            warn(f'mockup "{sid}" [a11y A3]: tab order jumps backward at {next(x["label"] for x in focus if x["i"] == i)}')
+                            item = next(x for x in focus if x['i'] == i)
+                            if not item.get('ordIgnored'):
+                                extra = ' (data-a11y-ignore without data-a11y-why)' if item.get('ordNoWhy') else ''
+                                warn(f'mockup "{sid}" [a11y A3]: tab order jumps backward{extra} at {item["label"]}')
                             break
                         prev = order.get(i, prev)
                 desktop.evaluate("() => document.querySelectorAll('[data-dk-focus]').forEach((e) => e.removeAttribute('data-dk-focus'))")

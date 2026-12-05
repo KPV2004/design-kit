@@ -170,7 +170,7 @@ class Report(unittest.TestCase):
 
 
 class A11yBrowser(unittest.TestCase):
-    def test_missing_name_is_an_error(self):
+    def _check(self, body):
         try:
             from playwright.sync_api import sync_playwright  # noqa: F401
         except ImportError:
@@ -178,14 +178,22 @@ class A11yBrowser(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             folder = Path(d)
             mock = folder / 'mock.html'
-            mock.write_text("""<!doctype html><html><body>
-<section class="screen" id="x:mock"><h1>X</h1><main>
-<button id="icon"><iconify-icon aria-hidden="true"></iconify-icon></button>
-</main></section>
-<script>window.showScreen = function () {};</script>
-</body></html>""", encoding='utf-8')
-            errs, _ = run(verify.a11y_browser_checks, {'mk': mock}, {'x:mock': ''})
-            self.assertTrue(has(errs, 'a11y A1', 'no accessible name'))
+            mock.write_text('<!doctype html><html><body><section class="screen" id="x:mock">'
+                            '<h1>X</h1><main>' + body + '</main></section>'
+                            '<script>window.showScreen = function () {};</script></body></html>', encoding='utf-8')
+            return run(verify.a11y_browser_checks, {'mk': mock}, {'x:mock': ''})
+
+    def test_missing_name_is_an_error(self):
+        errs, _ = self._check('<button id="icon"><iconify-icon aria-hidden="true"></iconify-icon></button>')
+        self.assertTrue(has(errs, 'a11y A1', 'no accessible name'))
+
+    def test_target_size_ignore_suppresses_only_the_warning(self):
+        _, warns = self._check('<button style="width:40px;height:40px" data-a11y-ignore="target-size" '
+                               'data-a11y-why="inline link">x</button>')
+        self.assertFalse(has(warns, 'a11y A2', 'under 44'))
+        errs, _ = self._check('<button style="width:20px;height:20px" data-a11y-ignore="target-size" '
+                              'data-a11y-why="inline link">x</button>')
+        self.assertTrue(has(errs, 'a11y A2', 'under 24'))
 
 
 if __name__ == '__main__':
