@@ -225,6 +225,12 @@ class ExportReactTest(unittest.TestCase):
         self.assertIn('variant="default"', text)
         self.assertIn("StatusBadge", text)
         self.assertNotIn("mk-badge", text)
+        # router links use `to`; mapped package components are imported
+        self.assertIn('import { NavLink } from "react-router";', text)
+        self.assertNotRegex(text, r"<NavLink\b[^>]*\shref=")
+        # sample values are uncontrolled starting values (React warns on value without onChange)
+        self.assertIn("defaultValue=", text)
+        self.assertNotRegex(text, r"<(input|textarea|select)\b[^>]*\svalue=")
         files = screens + sorted((self.out / "components").glob("*.tsx"))
         self.assertEqual(export.structural_errors(files), [])
 

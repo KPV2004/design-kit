@@ -95,7 +95,7 @@
       <div id="c-panel" class="c-panel" aria-label="Comments">
         <div class="c-panel-head">
           <div class="c-panel-title"><h2>Comments</h2><span id="c-count-line" class="c-count" aria-live="polite"></span></div>
-          <div class="c-mode-row"><p class="c-mode-line" data-feedback-mode data-state="local" aria-live="polite">This browser only</p><button type="button" class="c-retry hidden" data-feedback-retry>Retry</button></div>
+          <div class="c-mode-row"><p class="c-mode-line" data-feedback-mode data-mode="local" aria-live="polite">This browser only</p><button type="button" class="c-retry hidden" data-feedback-retry>Retry</button></div>
           <p class="c-identity hidden" id="c-identity"></p>
           <div class="c-filters" role="group" aria-label="Comment filter">
             <button type="button" data-mcf="open" aria-pressed="true">Open</button>

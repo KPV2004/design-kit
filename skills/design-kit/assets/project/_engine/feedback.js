@@ -58,7 +58,8 @@
       : 'This browser only';
     document.querySelectorAll('[data-feedback-mode]').forEach(el => {
       el.textContent = text;
-      el.dataset.state = stateName;
+      // data-mode, not data-state: the mock hides every [data-state] that is not the selected state variant.
+      el.dataset.mode = stateName;
       el.title = stateName === 'shared' ? text : text;
     });
     document.querySelectorAll('[data-feedback-retry]').forEach(el => {
@@ -119,7 +120,8 @@
     out.deleted = Boolean(out.deleted);
     if (out.deleted && !out.deletedAt) out.deletedAt = out.updatedAt;
     if (!out.anchor && (out.frame != null || out.x != null || out.y != null)) {
-      out.anchor = { frame: out.frame, frameIndex: out.frameIndex, x: out.x, y: out.y, near: out.near };
+      // 3.1 mock comments (frame 'screen') had no frameIndex; schema 2 requires an integer.
+      out.anchor = { frame: out.frame || 'screen', frameIndex: Number.isInteger(out.frameIndex) ? out.frameIndex : 0, x: out.x, y: out.y, near: out.near };
     }
     // done stays as a 3.1 mirror; status is authoritative from 3.2 on.
     out.done = out.status === 'done';

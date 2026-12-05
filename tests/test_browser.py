@@ -796,6 +796,26 @@ def shared_checks(browser, root):
         pa.click('#s-sheet-toggle'); pa.wait_for_timeout(300)
         check(pa.is_visible('#s-comments-panel'), 'the shared comments sheet does not open at 375')
 
+        # A 3.1 mock comment has frame 'screen' and no frameIndex: it must still migrate into a valid
+        # schema-2 anchor (the server rejects a missing frameIndex, which left the page on Save failed).
+        cm = browser.new_context(viewport={'width': 1440, 'height': 900}); contexts.append(cm)
+        cm.add_init_script("localStorage.setItem('mk-feedback:'+location.pathname, %s)" % json.dumps(json.dumps([{
+            'id': 'legacymock1', 'key': 'screen:po-list:mock', 'at': '2026-12-01T10:00:00.000Z', 'done': False,
+            'type': 'Fix', 'text': 'legacy mock comment', 'frame': 'screen', 'x': 50, 'y': 68.8}])))
+        pm = page(cm)
+        pm.goto(base + '/mock.html', wait_until='domcontentloaded'); pm.wait_for_timeout(2000)
+        mock_doc = None
+        for _ in range(40):
+            with urllib.request.urlopen(base + '/_feedback/mock.json', timeout=3) as r:
+                mock_doc = json.load(r)
+            if any(c.get('id') == 'legacymock1' for c in mock_doc.get('comments', [])):
+                break
+            time.sleep(0.25)
+        mc = [c for c in (mock_doc or {}).get('comments', []) if c.get('id') == 'legacymock1']
+        check(bool(mc) and (mc[0].get('anchor') or {}).get('frameIndex') == 0,
+              'a 3.1 mock comment without frameIndex did not migrate into the shared file')
+        check('Save failed' not in pm.inner_text('[data-feedback-mode]'), 'migrating a 3.1 mock comment left Save failed')
+
         # XSS: a v1 comment id must not inject markup through data-mcid.
         bad_id = '\"><img src=x onerror=alert(1)>'
         (project / 'feedback' / 'mock.json').write_text(json.dumps([{
@@ -805,6 +825,9 @@ def shared_checks(browser, root):
         cx = ctx(None); px = page(cx); alerts = []
         px.on('dialog', lambda dlg: (alerts.append(dlg.message), dlg.dismiss()))
         px.goto(base + '/mock.html', wait_until='domcontentloaded'); px.wait_for_timeout(1600)
+        # The mock hides every [data-state] that is not the chosen state variant; the badge must not use it.
+        check(px.is_visible('[data-feedback-mode]') and px.inner_text('[data-feedback-mode]') == 'Shared · feedback/mock.json',
+              'the mock shared mode badge is hidden or wrong')
         px.select_option('#screen-select', 'po-list:mock'); px.wait_for_timeout(500)
         check(not alerts, f'a v1 comment id executed script: {alerts}')
         check(px.eval_on_selector_all('#c-list img', 'els => els.length') == 0, 'a v1 comment id injected an element')

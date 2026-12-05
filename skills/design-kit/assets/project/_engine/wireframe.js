@@ -83,7 +83,7 @@
     <aside id="s-comments-panel" class="rv-panel" aria-label="Comments">
     <div class="rv-panel-head">
       <div class="rv-panel-title"><h2>Comments</h2><span id="s-count" class="rv-count" aria-live="polite"></span></div>
-      <div class="rv-mode-row"><p class="rv-mode" data-feedback-mode data-state="local" aria-live="polite">This browser only</p><button type="button" class="rv-retry hidden" data-feedback-retry>Retry</button></div>
+      <div class="rv-mode-row"><p class="rv-mode" data-feedback-mode data-mode="local" aria-live="polite">This browser only</p><button type="button" class="rv-retry hidden" data-feedback-retry>Retry</button></div>
       <p class="rv-identity hidden" id="s-identity"></p>
       <div class="c-filters" role="group" aria-label="Comment filter">
         <button type="button" data-cf="open" aria-pressed="true">Open</button>

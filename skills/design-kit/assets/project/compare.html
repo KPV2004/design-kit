@@ -118,7 +118,9 @@
   @media (min-width: 701px) {
     #more-details { display: contents; }
     #more-details > summary { display: none; }
-    .more-body { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, max-content)); align-items: end; }
+    /* One wrapping line: in the auto-fit grid the options collapsed into a single narrow column. */
+    .row { display: flex; flex-wrap: wrap; align-items: flex-end; }
+    .more, .more-body { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
   }
   @media (max-width: 700px) {
     .wrap, .toolbar .wrap { padding: 12px; }
@@ -312,6 +314,8 @@
       return classes || c.label ? classes + "|" + (c.label || "") : null;
     }
     if (step === "selector") return c.selector || null;
+    // A variant or size class change keeps the same button: pair by what the user sees.
+    if (step === "tagLabel") return c.label ? (c.tag || "") + "|" + c.label : null;
     return null;
   }
 
@@ -368,7 +372,7 @@
     let restA = aBoxes.slice();
     let restB = bBoxes.slice();
     const pairs = [];
-    for (const step of ["id", "data", "classesLabel", "selector"]) {
+    for (const step of ["id", "data", "classesLabel", "selector", "tagLabel"]) {
       for (const [boxA, boxB] of uniquePairs(restA, restB, step)) {
         pairs.push({ a: boxA, b: boxB });
         restA = restA.filter((box) => box !== boxA);

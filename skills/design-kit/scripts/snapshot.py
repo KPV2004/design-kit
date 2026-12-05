@@ -70,6 +70,17 @@ function fieldLabel(el) {
   }
   return '';
 }
+// Same rule as the engine (3.1): buttons, links and headings are named by the text the user sees.
+const VISIBLE_TEXT_SEL = 'button, a, [role="button"], [role="link"], h1, h2, h3, h4, h5, h6, [role="heading"], .wf-h1, .wf-h2, .wf-h3';
+function visibleText(el) {
+  const copy = el.cloneNode(true);
+  copy.querySelectorAll(CHROME).forEach((n) => n.remove());
+  return clean(copy.textContent).slice(0, 60);
+}
+function componentLabel(el) {
+  if (el.matches(VISIBLE_TEXT_SEL)) return visibleText(el) || clean(el.getAttribute('aria-label'));
+  return fieldLabel(el);
+}
 function selectorFor(el, frame) {
   const parts = [];
   let node = el;
@@ -94,7 +105,7 @@ function componentOf(el, frame) {
   }
   const classes = [...el.classList].filter(stableClass).sort();
   if (!el.id && !classes.length && !Object.keys(data).length) return null;
-  return { tag: el.tagName.toLowerCase(), id: el.id || null, classes, data, label: fieldLabel(el),
+  return { tag: el.tagName.toLowerCase(), id: el.id || null, classes, data, label: componentLabel(el),
            selector: selectorFor(el, frame) };
 }
 function usable(el, frame) {
