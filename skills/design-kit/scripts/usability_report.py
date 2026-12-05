@@ -55,6 +55,10 @@ def task_problem(task: object, state: str) -> str | None:
             return f"{tid} bad outcome"
         if not is_iso(task.get("endedAt")) or not isinstance(task.get("durationMs"), int):
             return f"{tid} missing end"
+        begin = datetime.fromisoformat(task["startedAt"].replace("Z", "+00:00"))
+        end = datetime.fromisoformat(task["endedAt"].replace("Z", "+00:00"))
+        if end < begin or task["durationMs"] < 0:
+            return f"{tid} negative duration"
         if not isinstance(task.get("seq"), int) or not 1 <= task["seq"] <= 7:
             return f"{tid} bad seq"
     elif state == "complete" and task.get("outcome") is None:
@@ -132,9 +136,10 @@ def load_sessions(root: Path) -> tuple[list[dict], int, int]:
             if problem:
                 print(f"usability_report: skipping a session in {path.name}: {problem}", file=sys.stderr)
                 continue
-            previous = best.get(session["sessionId"])
+            key = (date, session["sessionId"])
+            previous = best.get(key)
             if previous is None or session.get("revision", 0) >= previous.get("revision", 0):
-                best[session["sessionId"]] = session
+                best[key] = session
     complete = [session for session in best.values() if session["state"] == "complete"]
     complete.sort(key=lambda item: item.get("startedAt", ""))
     started = sum(1 for session in best.values() if session["state"] == "started")

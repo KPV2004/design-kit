@@ -214,10 +214,10 @@ class ExportReactTest(unittest.TestCase):
             code = export.run(EXAMPLE, self.out, "@/")
         self.assertEqual(code, 0, stderr.getvalue())
         screens = sorted((self.out / "screens").glob("*.tsx"))
-        self.assertEqual(len(screens), 5)
-        self.assertEqual([p.stem for p in screens], ["DesignSystem", "Login", "PoDetail", "PoForm", "PoList"])
+        self.assertEqual([p.stem for p in screens],
+                         ["DesignSystem", "Login", "NotFound", "PoDetail", "PoForm", "PoList"])
         manifest = json.loads((self.out / "manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(len(manifest["screens"]), 5)
+        self.assertEqual(len(manifest["screens"]), len(screens))
         text = "\n".join(p.read_text(encoding="utf-8") for p in screens)
         self.assertNotIn("class=", text)
         self.assertNotIn("onclick=", text)

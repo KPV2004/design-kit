@@ -153,6 +153,52 @@ class UsabilityServerTest(unittest.TestCase):
         self.assertEqual(current["revision"], 1)
         self.assertEqual(current["session"]["revision"], 1)
 
+    def test_post_alias_updates_for_sendbeacon(self):
+        sid = self.create("started")
+        body = session(state="incomplete")
+        body["sessionId"] = sid
+        status, _, saved = self.request("POST", f"/_usability/sessions/{DATE}/{sid}", body,
+                                        {"Content-Type": "text/plain"})
+        self.assertEqual((status, saved["state"], saved["revision"]), (200, "incomplete", 1))
+        body = session(state="complete")
+        body["sessionId"] = sid
+        body["revision"] = saved["revision"]
+        status, _, saved = self.request("POST", f"/_usability/sessions/{DATE}/{sid}", body,
+                                        {"Content-Type": "text/plain"})
+        self.assertEqual((status, saved["state"], saved["revision"]), (200, "complete", 2))
+        status, _, body = self.request("POST", f"/_usability/sessions/{DATE}/{sid}", body,
+                                       {"Content-Type": "text/plain"})
+        self.assertEqual((status, body["error"]), (409, "already_complete"))
+
+    def test_aggregate_size_limit_is_checked_before_writing(self):
+        sid = None
+        statuses = []
+        for _ in range(40):
+            heavy = session(state="started")
+            heavy["tasks"] = [task(tid=f"T{i}", duration=60000, seq=1, path=["login"],
+                                   clicks=0, misclicks=0) for i in range(1, 21)]
+            heavy["tasks"] = [{**row, "notes": "x" * 2000} for row in heavy["tasks"]]
+            heavy["notes"] = "y" * 2000
+            status, _, payload = self.post(heavy)
+            statuses.append(status)
+            if status == 413:
+                self.assertEqual(payload["error"], "too_large")
+                break
+        self.assertIn(413, statuses)
+        self.assertEqual(self.request("GET", f"/_usability/{DATE}.json")[0], 200)
+
+    def test_allow_header_for_the_aggregate_path(self):
+        status, headers, body = self.request("DELETE", f"/_usability/{DATE}.json")
+        self.assertEqual((status, body["error"]), (405, "method_not_allowed"))
+        self.assertEqual(headers.get("allow"), "GET")
+
+    def test_update_media_type_message_mentions_text_plain(self):
+        sid = self.create("started")
+        body = session(state="incomplete", sid=sid)
+        status, _, payload = self.put(sid, body, content_type="text/html")
+        self.assertEqual((status, payload["error"]), (415, "unsupported_media_type"))
+        self.assertIn("text/plain", payload["message"])
+
     def test_missing_record_and_bad_paths(self):
         self.assertEqual(self.put("s_20261205_99", {**session("incomplete"), "sessionId": "s_20261205_99"})[0], 404)
         self.assertEqual(self.get_record("s_20261205_99")[0], 404)
@@ -323,6 +369,25 @@ class UsabilityReportTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("RESULTS:START", err)
         self.assertEqual((self.root / "usability-test.md").read_text(encoding="utf-8"), "no markers here\n")
+
+    def test_dedupe_is_by_date_and_session_id(self):
+        first = session("complete", [task("T1", "pass", 20000, 6)], sid="s_20261205_1")
+        second = session("complete", [task("T1", "pass", 40000, 6)], sid="s_20261205_1", date="2026-12-06")
+        self.write(DATE, [first])
+        self.write("2026-12-06", [second])
+        self.run_report()
+        text = (self.root / "usability-test.md").read_text(encoding="utf-8")
+        self.assertIn("| T1 | 2/2 | 30 s | 6.0 |", text)
+
+    def test_negative_or_backwards_task_times_are_skipped(self):
+        bad = session("complete", sid="s_20261205_9")
+        bad["tasks"][0]["endedAt"] = "2026-12-05T08:00:00.000Z"
+        bad["tasks"][0]["durationMs"] = -1000
+        self.write(DATE, [bad])
+        code, _, err = self.run_report()
+        self.assertEqual(code, 0)
+        self.assertIn("skipping", err)
+        self.assertNotIn("| T1 |", (self.root / "usability-test.md").read_text(encoding="utf-8"))
 
     def test_invalid_files_are_skipped(self):
         (self.root / "usability" / "results-2026-12-04.json").write_text("{ broken", encoding="utf-8")

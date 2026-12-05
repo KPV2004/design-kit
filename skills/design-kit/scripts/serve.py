@@ -44,6 +44,7 @@ MAX_AUTHOR = 60
 FEEDBACK_PREFIX = "/_feedback/"
 USABILITY_PREFIX = "/_usability/"
 USABILITY_SESSIONS_PREFIX = "/_usability/sessions/"
+USABILITY_SESSIONS_COLLECTION = "/_usability/sessions"
 MAX_SESSION_BYTES = 262144
 MAX_SESSIONS = 500
 MAX_AGGREGATE_BYTES = 1024 * 1024
@@ -279,6 +280,10 @@ def validate_task(task: object, index: int, state: str) -> list[str]:
         need(ended is None or is_iso(ended), f"{label}.endedAt: must be ISO UTC ms or absent")
         need(duration is None or (isinstance(duration, int) and not isinstance(duration, bool) and duration >= 0),
              f"{label}.durationMs: must be an integer >= 0 or absent")
+    if is_iso(task.get("startedAt")) and is_iso(ended):
+        begin = datetime.fromisoformat(task["startedAt"].replace("Z", "+00:00"))
+        finish = datetime.fromisoformat(ended.replace("Z", "+00:00"))
+        need(finish >= begin, f"{label}.endedAt: must not be before startedAt")
     clicks, misclicks = task.get("clicks"), task.get("misclicks")
     need(isinstance(clicks, int) and not isinstance(clicks, bool) and clicks >= 0,
          f"{label}.clicks: must be an integer >= 0")
@@ -433,7 +438,10 @@ class FeedbackHandler(SimpleHTTPRequestHandler):
         path = unquote(urlparse(self.path).path)
         if path.startswith(USABILITY_PREFIX):
             if head:
-                self._usability_method_not_allowed()
+                if path == USABILITY_SESSIONS_COLLECTION or path.startswith(USABILITY_SESSIONS_PREFIX):
+                    self._usability_method_not_allowed()
+                else:
+                    self._usability_aggregate_method_not_allowed()
             else:
                 self._usability_get(path)
             return
@@ -454,8 +462,11 @@ class FeedbackHandler(SimpleHTTPRequestHandler):
         if path.startswith(USABILITY_SESSIONS_PREFIX):
             self._usability_put(path)
             return
-        if path.startswith(USABILITY_PREFIX):
+        if path == USABILITY_SESSIONS_COLLECTION:
             self._usability_method_not_allowed()
+            return
+        if path.startswith(USABILITY_PREFIX):
+            self._usability_aggregate_method_not_allowed()
             return
         if not path.startswith(FEEDBACK_PREFIX):
             self._method_not_allowed()
@@ -478,8 +489,12 @@ class FeedbackHandler(SimpleHTTPRequestHandler):
         if path == USABILITY_PREFIX + "sessions":
             self._usability_post()
             return
+        if path.startswith(USABILITY_SESSIONS_PREFIX):
+            # sendBeacon can only POST: the update alias takes the same body.
+            self._usability_put(path)
+            return
         if path.startswith(USABILITY_PREFIX):
-            self._usability_method_not_allowed()
+            self._usability_aggregate_method_not_allowed()
             return
         self._reject_other()
 
@@ -491,8 +506,10 @@ class FeedbackHandler(SimpleHTTPRequestHandler):
 
     def _reject_other(self) -> None:
         path = unquote(urlparse(self.path).path)
-        if path.startswith(USABILITY_PREFIX):
+        if path == USABILITY_SESSIONS_COLLECTION or path.startswith(USABILITY_SESSIONS_PREFIX):
             self._usability_method_not_allowed()
+        elif path.startswith(USABILITY_PREFIX):
+            self._usability_aggregate_method_not_allowed()
         elif path.startswith(FEEDBACK_PREFIX):
             self._method_not_allowed()
         else:
@@ -715,6 +732,13 @@ class FeedbackHandler(SimpleHTTPRequestHandler):
             {"Allow": "GET, POST, PUT"},
         )
 
+    def _usability_aggregate_method_not_allowed(self) -> None:
+        self._json(
+            HTTPStatus.METHOD_NOT_ALLOWED,
+            {"error": "method_not_allowed", "message": "Use GET."},
+            {"Allow": "GET"},
+        )
+
     def _usability_path(self, date: str) -> str | None:
         if not DATE_RE.match(date):
             return None
@@ -827,14 +851,18 @@ class FeedbackHandler(SimpleHTTPRequestHandler):
         except (UnicodeDecodeError, ValueError):
             return None, (HTTPStatus.BAD_REQUEST, "invalid_json")
 
-    def _body_error(self, error: tuple[int, str]) -> None:
+    def _body_error(self, error: tuple[int, str], media="application/json") -> None:
         status, code = error
         if code == "too_large":
             self._error(status, code, "The session is too large.", max=MAX_SESSION_BYTES)
         elif code == "unsupported_media_type":
-            self._error(status, code, "Content-Type must be application/json.")
+            self._error(status, code, f"Content-Type must be {media}.")
         else:
             self._error(status, code, "The request body is not valid.")
+
+    def _too_large_aggregate(self) -> None:
+        self._error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "too_large",
+                    "The day would exceed its size limit.", max=MAX_AGGREGATE_BYTES)
 
     def _usability_post(self) -> None:
         session, error = self._read_json_body(("application/json",))
@@ -899,6 +927,9 @@ class FeedbackHandler(SimpleHTTPRequestHandler):
             sessions.append(record)
             sessions.sort(key=lambda item: item.get("startedAt", ""))
             document["sessions"] = sessions
+            if len(json.dumps(document, ensure_ascii=False, indent=2).encode("utf-8")) > MAX_AGGREGATE_BYTES:
+                self._too_large_aggregate()
+                return
             try:
                 os.makedirs(os.path.dirname(target), exist_ok=True)
                 self._write_atomic(target, document)
@@ -918,7 +949,7 @@ class FeedbackHandler(SimpleHTTPRequestHandler):
         date, session_id = record
         session, error = self._read_json_body(("application/json", "text/plain"))
         if error:
-            self._body_error(error)
+            self._body_error(error, "application/json or text/plain")
             return
         if not isinstance(session, dict):
             self._error(HTTPStatus.BAD_REQUEST, "invalid_schema", "The session must be an object.",
@@ -976,6 +1007,9 @@ class FeedbackHandler(SimpleHTTPRequestHandler):
             sessions[index] = record
             sessions.sort(key=lambda item: item.get("startedAt", ""))
             document["sessions"] = sessions
+            if len(json.dumps(document, ensure_ascii=False, indent=2).encode("utf-8")) > MAX_AGGREGATE_BYTES:
+                self._too_large_aggregate()
+                return
             try:
                 self._write_atomic(target, document)
             except OSError:
