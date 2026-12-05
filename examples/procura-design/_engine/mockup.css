@@ -344,7 +344,7 @@ body.proto.proto-desktop #frame { width:min(1440px, calc(100vw - 32px)); height:
 body.proto.proto-tablet #frame { width:min(768px, calc(100vw - 28px)); height:min(1024px, calc(100dvh - 60px)); border-width:10px; border-radius:22px; }
 body.proto.proto-mobile #frame { width:min(375px, calc(100vw - 20px)); height:min(812px, calc(100dvh - 60px)); border-width:10px; border-radius:30px; }
 .proto-kicker { font-weight:700; letter-spacing:.12em; text-transform:uppercase; font-size:10px; color:#8fe3ec; }
-.proto-task { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.proto-task { min-width:0; overflow-wrap:anywhere; white-space:normal; line-height:1.35; }
 .proto-spacer { flex:1; }
 body.proto #proto-exit { background:#fff; color:#283233; border:1px solid #fff; border-radius:6px; padding:4px 10px; font:600 12px/1.4 system-ui, sans-serif; cursor:pointer; min-height:32px; }
 .proto-esc { font:11px/1.4 ui-monospace, monospace; border:1px solid #ffffff66; border-radius:4px; padding:1px 5px; }
@@ -380,3 +380,11 @@ body.moderator #moderator { display:block; }
 @media (max-width:700px) {
   .mod-actions button, .mod-group button, .mod-field select, .mod-field textarea { min-height:44px; }
 }
+
+.mod-scenario { margin:0 0 12px; padding:8px 10px; border-left:3px solid #08717d; border-radius:6px; background:#f0fbfc; color:#283233; font-size:13px; line-height:1.5; white-space:pre-wrap; }
+.proto-dialog { width:min(360px, calc(100vw - 32px)); border:0; border-radius:12px; padding:20px; box-shadow:0 20px 50px rgb(0 0 0 / .3); }
+.proto-dialog h2 { margin:0 0 6px; font-size:18px; }
+.proto-dialog p { margin:0 0 16px; font-size:13px; color:#4f5d5f; }
+.proto-dialog-actions { display:flex; flex-wrap:wrap; gap:8px; justify-content:flex-end; }
+.proto-dialog-actions button { min-height:44px; padding:0 12px; border:1px solid #cbd5e1; border-radius:6px; background:#fff; font:600 12px/1.4 system-ui, sans-serif; cursor:pointer; }
+#proto-end { background:#b91c1c; border-color:#b91c1c; color:#fff; }

@@ -98,9 +98,15 @@
     <kbd class="proto-esc">Esc</kbd>
   </div>
   <div id="proto-toast" class="proto-toast" role="status" aria-live="polite" hidden></div>
+  <dialog id="proto-exit-dialog" class="proto-dialog">
+    <h2>End this session?</h2>
+    <p>The current task will be marked incomplete.</p>
+    <div class="proto-dialog-actions"><button id="proto-keep" type="button">Keep testing</button><button id="proto-end" type="button">End session</button></div>
+  </dialog>
   <section id="moderator" hidden>
     <h1>Usability session</h1>
     <p id="mod-status" class="mod-status" role="status">Open the participant window, then start a task.</p>
+    <p id="mod-scenario" class="mod-scenario"></p>
     <label class="mod-field">Task <select id="mod-task"></select></label>
     <div class="mod-actions"><button id="mod-open" type="button">Open participant window</button><button id="mod-start" type="button">Start task</button></div>
     <div class="mod-metrics"><span>Clicks <b id="mod-clicks">0</b></span><span>Misclicks <b id="mod-misclicks">0</b></span><span>Path <b id="mod-path">-</b></span></div>
@@ -960,9 +966,15 @@
     }
     function newOfflineSession() {
       const date = new Date().toISOString().slice(0, 10);
+      let participant = 'P1';
+      try {
+        const next = Number(localStorage.getItem('design-kit.participant.counter') || 0) + 1;
+        localStorage.setItem('design-kit.participant.counter', String(next));
+        participant = 'P' + next;
+      } catch {}
       return {
         version: 1, sessionId: 's_' + date.replace(/-/g, '') + '_' + Math.random().toString(36).slice(2, 8),
-        date, startedAt: modStartedAt || new Date().toISOString(), state: 'started', revision: 0,
+        participant, date, startedAt: modStartedAt || new Date().toISOString(), state: 'started', revision: 0,
         device: protoDevice, viewport: { w: window.innerWidth, h: window.innerHeight }, tasks: [], notes: '',
       };
     }
@@ -996,6 +1008,7 @@
           else modStatus('Saved locally; the server did not accept it.');
         }).catch(() => modStatus('Saved locally; the server was not reachable.'));
       } else modStatus('Session saved locally and downloaded.');
+      modStatus((location.protocol !== 'file:' && modRemote ? 'Session saved' : 'Session saved locally') + ' · ' + modOutcome + ' · SEQ ' + modSeq + ' · ' + Math.round(durationMs / 1000) + 's');
     }
     function initModerator() {
       document.body.classList.add('moderator');
@@ -1003,6 +1016,20 @@
       if ($('stage')) $('stage').hidden = true;
       if ($('proto-bar')) $('proto-bar').hidden = true;
       loadModeratorTasks();
+      if (location.protocol !== 'file:') {
+        try {
+          const active = JSON.parse(sessionStorage.getItem('design-kit.moderator.active') || 'null');
+          if (active && active.date && active.sessionId) {
+            fetch('/_usability/sessions/' + active.date + '/' + active.sessionId, { cache: 'no-store' })
+              .then(r => r.ok ? r.json() : null)
+              .then(rec => {
+                if (!rec) { sessionStorage.removeItem('design-kit.moderator.active'); return; }
+                modSession = rec; modRemote = { sessionId: rec.sessionId, revision: rec.revision || 0 };
+                modStatus('Resumed ' + rec.sessionId + ' (' + (rec.state || 'started') + ').');
+              }).catch(() => {});
+          }
+        } catch {}
+      }
       if ($('mod-open')) $('mod-open').onclick = () => {
         const url = new URL(location.href);
         url.searchParams.set('prototype', '1');
@@ -1020,6 +1047,7 @@
         modStartedAt = new Date().toISOString();
         modSession = newOfflineSession();
         modRemote = null;
+        try { sessionStorage.setItem('design-kit.moderator.active', JSON.stringify({ date: modSession.date, sessionId: modSession.sessionId })); } catch {}
         modSession.tasks = [];
         if (location.protocol !== 'file:') {
           fetch('/_usability/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(modSession) })
@@ -1028,10 +1056,15 @@
             }).catch(() => {});
         }
         modPaintMetrics();
+        if ($('mod-scenario')) $('mod-scenario').textContent = modTask.scenario || '';
         modSend('task', { task: modTask, index: modIndex, total: modTasks.length });
         modStatus('Task running: ' + modTask.id);
       };
-      if ($('mod-task')) $('mod-task').onchange = () => { modStatus('Task selected; press Start task.'); };
+      if ($('mod-task')) $('mod-task').onchange = () => {
+        const t = modTasks[Number($('mod-task').value || 0)];
+        if ($('mod-scenario')) $('mod-scenario').textContent = (t && t.scenario) || '';
+        modStatus('Task selected; press Start task.');
+      };
       document.querySelectorAll('[data-outcome]').forEach(b => b.onclick = () => { modOutcome = b.dataset.outcome; modStatus('Outcome: ' + b.textContent); });
       document.querySelectorAll('[data-seq]').forEach(b => b.onclick = () => { modSeq = Number(b.dataset.seq); modStatus('SEQ: ' + modSeq); });
       if ($('mod-save')) $('mod-save').onclick = modSave;
@@ -1064,7 +1097,7 @@
         if (d.type === 'session' && d.device) { protoDevice = d.device; setProtoDevice(protoDevice); }
         if (d.type === 'task') {
           runnerTask = d.task; runnerComplete = false; lastRunnerScreen = '';
-          setTaskStrip('Task ' + (d.index + 1) + ' of ' + d.total + ' · ' + d.task.title);
+          setTaskStrip('Task ' + (d.index + 1) + ' of ' + d.total + ' · ' + d.task.title + (d.task.scenario ? ' — ' + d.task.scenario : ''));
           const start = (d.task.start || d.task.entry || 'login') + ':mock';
           if (byId(start)) showScreen(start, { history: true, state: 'default' });
         }
@@ -1630,9 +1663,15 @@
       location.href = url.toString();
     };
     if ($('proto-exit')) $('proto-exit').onclick = () => {
-      if (runnerActive() && !window.confirm('End this session? The current task will be marked incomplete.')) return;
+      if (runnerActive() && $('proto-exit-dialog')) {
+        $('proto-exit-dialog').showModal();
+        $('proto-keep')?.focus();
+        return;
+      }
       exitPrototype();
     };
+    if ($('proto-keep')) $('proto-keep').onclick = () => $('proto-exit-dialog')?.close();
+    if ($('proto-end')) $('proto-end').onclick = () => { $('proto-exit-dialog')?.close(); exitPrototype(); };
     document.addEventListener('keydown', e => {
       if (e.key !== 'Escape' || !proto) return;
       if (runnerActive()) return; // a running task exits only through Exit + confirm

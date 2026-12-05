@@ -6,7 +6,7 @@
   `icons` = design.md §6 icon map (verify checks all).
 
   Every screen id ends with ":mock" and pairs with the wireframe screen of the same base id.
-  SCREENS (in order): login:mock · po-list:mock · po-detail:mock · po-form:mock · design-system:mock
+  SCREENS (in order): login:mock · po-list:mock · po-detail:mock · po-form:mock · not-found:mock · design-system:mock
 -->
 <html lang="en">
 <head>
@@ -146,19 +146,19 @@
 -->
 
 <!-- ════════ SCREEN: login:mock ════════ -->
-<section class="screen" id="login:mock" data-title="Sign in" data-module="Auth" data-device="responsive"
+<section class="screen" id="login:mock" data-entry data-title="Sign in" data-module="Auth" data-device="responsive"
          data-notes="Last username is remembered on this device|Forgot password opens the IT self-service portal in a new tab" data-hint="Shown in its failed-sign-in state">
-  <div class="min-h-screen bg-page text-body flex sm:items-center justify-center p-5">
-    <form class="w-full max-w-sm sm:mk-card sm:p-8 space-y-4" onsubmit="showScreen('po-list:mock');return false">
+  <main class="min-h-screen bg-page text-body flex sm:items-center justify-center p-5">
+    <form class="w-full max-w-sm sm:mk-card sm:p-8 space-y-4" data-goto="po-list" data-task-success="T1">
       <p class="font-semibold text-lg">Procura</p>
       <h1 class="text-2xl font-semibold">Sign in to Procura</h1>
       <div class="mk-alert mk-alert-danger" role="alert">Username or password is incorrect.</div>
       <div class="mk-field"><label for="lg-user" class="mk-label mk-req">Username<span class="anno">1</span></label><input id="lg-user" class="mk-input" value="somchai.k" autocomplete="username"></div>
       <div class="mk-field"><label for="lg-pw" class="mk-label mk-req">Password</label><input id="lg-pw" type="password" class="mk-input" autocomplete="current-password"></div>
       <button class="mk-btn mk-btn-primary mk-btn-lg w-full" type="submit">Sign in</button>
-      <p class="text-center"><a href="#" class="mk-btn mk-btn-ghost">Forgot password?</a><span class="anno">2</span></p>
+      <p class="text-center"><a href="#" class="mk-btn mk-btn-ghost" data-goto="none">Forgot password?</a><span class="anno">2</span></p>
     </form>
-  </div>
+  </main>
 </section>
 <!-- ════════ /SCREEN: login:mock ════════ -->
 
@@ -169,9 +169,9 @@
     <aside class="hidden lg:flex lg:flex-col w-60 shrink-0 bg-surface border-r border-default p-3 gap-1">
       <p class="font-semibold text-lg px-3 py-2 mb-2">Procura</p>
       <nav class="space-y-1" aria-label="Main">
-        <a href="#" class="mk-nav-item" aria-current="page" onclick="showScreen('po-list:mock');return false"><iconify-icon icon="ph:file-text" width="20" aria-hidden="true"></iconify-icon>Purchase orders</a>
-        <a href="#" class="mk-nav-item"><iconify-icon icon="ph:buildings" width="20" aria-hidden="true"></iconify-icon>Suppliers</a>
-        <a href="#" class="mk-nav-item"><iconify-icon icon="ph:chart-bar" width="20" aria-hidden="true"></iconify-icon>Reports</a>
+        <a href="#" class="mk-nav-item" aria-current="page" data-goto="po-list"><iconify-icon icon="ph:file-text" width="20" aria-hidden="true"></iconify-icon>Purchase orders</a>
+        <a href="#" class="mk-nav-item" data-goto="none"><iconify-icon icon="ph:buildings" width="20" aria-hidden="true"></iconify-icon>Suppliers</a>
+        <a href="#" class="mk-nav-item" data-goto="none"><iconify-icon icon="ph:chart-bar" width="20" aria-hidden="true"></iconify-icon>Reports</a>
       </nav>
     </aside>
     <div class="flex-1 min-w-0">
@@ -184,7 +184,7 @@
       <main class="p-4 lg:p-6 max-w-6xl space-y-4">
         <div class="flex items-center justify-between gap-3">
           <h1 class="text-2xl font-semibold">Purchase orders</h1>
-          <button class="mk-btn mk-btn-primary" onclick="showScreen('po-form:mock')"><iconify-icon icon="ph:plus" width="20" aria-hidden="true"></iconify-icon>New order</button>
+          <button class="mk-btn mk-btn-primary" data-goto="po-form"><iconify-icon icon="ph:plus" width="20" aria-hidden="true"></iconify-icon>New order</button>
         </div>
         <div class="flex gap-2 overflow-x-auto pb-1" role="group" aria-label="Filter by status" data-select="single">
           <button class="mk-chip" aria-pressed="false">All</button><button class="mk-chip" aria-pressed="true">Pending</button><button class="mk-chip" aria-pressed="false">Approved</button><button class="mk-chip" aria-pressed="false">Rejected</button><button class="mk-chip" aria-pressed="false">Draft</button><span class="anno">1</span>
@@ -194,20 +194,20 @@
             <table class="mk-table">
               <thead><tr><th>PO no.</th><th>Supplier</th><th class="hidden lg:table-cell">Requester</th><th class="num">Amount (THB)<span class="anno" data-device="desktop">2</span></th><th>Status</th></tr></thead>
               <tbody>
-                <tr class="cursor-pointer" onclick="showScreen('po-detail:mock')"><td class="tabular-nums font-medium text-brand-600">PO-2611-0042</td><td class="max-w-xs">Siam Steel Co., Ltd.</td><td class="hidden lg:table-cell">Somchai K.</td><td class="num">128,450.00</td><td><span class="mk-badge mk-badge-warning">Pending approval</span></td></tr>
-                <tr class="cursor-pointer" onclick="showScreen('po-detail:mock')"><td class="tabular-nums font-medium text-brand-600">PO-2611-0041</td><td class="max-w-xs">Bangkok Office Supplies (Head Office, Ratchada branch)</td><td class="hidden lg:table-cell">Nattaya P.</td><td class="num">9,900.00</td><td><span class="mk-badge mk-badge-success">Approved</span></td></tr>
-                <tr class="cursor-pointer" onclick="showScreen('po-detail:mock')"><td class="tabular-nums font-medium text-brand-600">PO-2611-0040</td><td class="max-w-xs">Thai Logistics Partners</td><td class="hidden lg:table-cell">Somchai K.</td><td class="num">54,000.00</td><td><span class="mk-badge mk-badge-danger">Rejected</span></td></tr>
-                <tr class="cursor-pointer" onclick="showScreen('po-detail:mock')"><td class="tabular-nums font-medium text-brand-600">PO-2611-0039</td><td class="max-w-xs">Chiang Mai Packaging</td><td class="hidden lg:table-cell">Wanchai T.</td><td class="num">2,310.50</td><td><span class="mk-badge mk-badge-warning">Pending approval</span></td></tr>
-                <tr class="cursor-pointer" onclick="showScreen('po-detail:mock')"><td class="tabular-nums font-medium text-brand-600">PO-2611-0038</td><td class="max-w-xs">Eastern Seaboard Industrial Gas Co., Ltd.</td><td class="hidden lg:table-cell">Nattaya P.</td><td class="num">310,000.00</td><td><span class="mk-badge">Draft</span></td></tr>
+                <tr class="cursor-pointer" data-goto="po-detail"><td class="tabular-nums font-medium text-brand-600">PO-2611-0042</td><td class="max-w-xs">Siam Steel Co., Ltd.</td><td class="hidden lg:table-cell">Somchai K.</td><td class="num">128,450.00</td><td><span class="mk-badge mk-badge-warning">Pending approval</span></td></tr>
+                <tr class="cursor-pointer" data-goto="po-detail"><td class="tabular-nums font-medium text-brand-600">PO-2611-0041</td><td class="max-w-xs">Bangkok Office Supplies (Head Office, Ratchada branch)</td><td class="hidden lg:table-cell">Nattaya P.</td><td class="num">9,900.00</td><td><span class="mk-badge mk-badge-success">Approved</span></td></tr>
+                <tr class="cursor-pointer" data-goto="po-detail"><td class="tabular-nums font-medium text-brand-600">PO-2611-0040</td><td class="max-w-xs">Thai Logistics Partners</td><td class="hidden lg:table-cell">Somchai K.</td><td class="num">54,000.00</td><td><span class="mk-badge mk-badge-danger">Rejected</span></td></tr>
+                <tr class="cursor-pointer" data-goto="po-detail"><td class="tabular-nums font-medium text-brand-600">PO-2611-0039</td><td class="max-w-xs">Chiang Mai Packaging</td><td class="hidden lg:table-cell">Wanchai T.</td><td class="num">2,310.50</td><td><span class="mk-badge mk-badge-warning">Pending approval</span></td></tr>
+                <tr class="cursor-pointer" data-goto="po-detail"><td class="tabular-nums font-medium text-brand-600">PO-2611-0038</td><td class="max-w-xs">Eastern Seaboard Industrial Gas Co., Ltd.</td><td class="hidden lg:table-cell">Nattaya P.</td><td class="num">310,000.00</td><td><span class="mk-badge">Draft</span></td></tr>
               </tbody>
             </table>
           </div>
           <ul class="md:hidden space-y-2">
-            <li><button class="mk-card p-4 w-full text-left space-y-1" onclick="showScreen('po-detail:mock')"><span class="flex items-center justify-between gap-2"><span class="font-medium tabular-nums">PO-2611-0042</span><span class="mk-badge mk-badge-warning">Pending approval</span></span><span class="block text-sm text-muted truncate">Siam Steel Co., Ltd.</span><span class="block text-right tabular-nums">128,450.00 THB</span></button></li>
-            <li><button class="mk-card p-4 w-full text-left space-y-1" onclick="showScreen('po-detail:mock')"><span class="flex items-center justify-between gap-2"><span class="font-medium tabular-nums">PO-2611-0041</span><span class="mk-badge mk-badge-success">Approved</span></span><span class="block text-sm text-muted truncate">Bangkok Office Supplies (Head Office, Ratchada branch)</span><span class="block text-right tabular-nums">9,900.00 THB</span></button></li>
-            <li><button class="mk-card p-4 w-full text-left space-y-1" onclick="showScreen('po-detail:mock')"><span class="flex items-center justify-between gap-2"><span class="font-medium tabular-nums">PO-2611-0040</span><span class="mk-badge mk-badge-danger">Rejected</span></span><span class="block text-sm text-muted truncate">Thai Logistics Partners</span><span class="block text-right tabular-nums">54,000.00 THB</span></button></li>
-            <li><button class="mk-card p-4 w-full text-left space-y-1" onclick="showScreen('po-detail:mock')"><span class="flex items-center justify-between gap-2"><span class="font-medium tabular-nums">PO-2611-0039</span><span class="mk-badge mk-badge-warning">Pending approval</span></span><span class="block text-sm text-muted truncate">Chiang Mai Packaging</span><span class="block text-right tabular-nums">2,310.50 THB</span></button></li>
-            <li><button class="mk-card p-4 w-full text-left space-y-1" onclick="showScreen('po-detail:mock')"><span class="flex items-center justify-between gap-2"><span class="font-medium tabular-nums">PO-2611-0038</span><span class="mk-badge">Draft</span></span><span class="block text-sm text-muted truncate">Eastern Seaboard Industrial Gas Co., Ltd.</span><span class="block text-right tabular-nums">310,000.00 THB</span></button></li>
+            <li><button class="mk-card p-4 w-full text-left space-y-1" data-goto="po-detail"><span class="flex items-center justify-between gap-2"><span class="font-medium tabular-nums">PO-2611-0042</span><span class="mk-badge mk-badge-warning">Pending approval</span></span><span class="block text-sm text-muted truncate">Siam Steel Co., Ltd.</span><span class="block text-right tabular-nums">128,450.00 THB</span></button></li>
+            <li><button class="mk-card p-4 w-full text-left space-y-1" data-goto="po-detail"><span class="flex items-center justify-between gap-2"><span class="font-medium tabular-nums">PO-2611-0041</span><span class="mk-badge mk-badge-success">Approved</span></span><span class="block text-sm text-muted truncate">Bangkok Office Supplies (Head Office, Ratchada branch)</span><span class="block text-right tabular-nums">9,900.00 THB</span></button></li>
+            <li><button class="mk-card p-4 w-full text-left space-y-1" data-goto="po-detail"><span class="flex items-center justify-between gap-2"><span class="font-medium tabular-nums">PO-2611-0040</span><span class="mk-badge mk-badge-danger">Rejected</span></span><span class="block text-sm text-muted truncate">Thai Logistics Partners</span><span class="block text-right tabular-nums">54,000.00 THB</span></button></li>
+            <li><button class="mk-card p-4 w-full text-left space-y-1" data-goto="po-detail"><span class="flex items-center justify-between gap-2"><span class="font-medium tabular-nums">PO-2611-0039</span><span class="mk-badge mk-badge-warning">Pending approval</span></span><span class="block text-sm text-muted truncate">Chiang Mai Packaging</span><span class="block text-right tabular-nums">2,310.50 THB</span></button></li>
+            <li><button class="mk-card p-4 w-full text-left space-y-1" data-goto="po-detail"><span class="flex items-center justify-between gap-2"><span class="font-medium tabular-nums">PO-2611-0038</span><span class="mk-badge">Draft</span></span><span class="block text-sm text-muted truncate">Eastern Seaboard Industrial Gas Co., Ltd.</span><span class="block text-right tabular-nums">310,000.00 THB</span></button></li>
           </ul>
           <div class="flex items-center justify-between md:justify-end gap-3">
             <span class="text-sm text-muted">1–50 of 1,284</span>
@@ -218,7 +218,7 @@
           <span class="text-neutral-400"><iconify-icon icon="ph:tray" width="48" aria-hidden="true"></iconify-icon></span>
           <p class="font-medium">No purchase orders yet</p>
           <p class="text-sm text-muted mb-2">Create your first order to start tracking spend</p>
-          <button class="mk-btn mk-btn-primary" onclick="showScreen('po-form:mock')"><iconify-icon icon="ph:plus" width="20" aria-hidden="true"></iconify-icon>New order</button>
+          <button class="mk-btn mk-btn-primary" data-goto="po-form"><iconify-icon icon="ph:plus" width="20" aria-hidden="true"></iconify-icon>New order</button>
         </div>
         <div data-state="loading" class="mk-card space-y-3" aria-busy="true" aria-label="Loading purchase orders">
           <div class="mk-skeleton w-1/3"></div><div class="mk-skeleton"></div><div class="mk-skeleton"></div><div class="mk-skeleton w-5/6"></div>
@@ -240,9 +240,9 @@
     <aside class="hidden lg:flex lg:flex-col w-60 shrink-0 bg-surface border-r border-default p-3 gap-1">
       <p class="font-semibold text-lg px-3 py-2 mb-2">Procura</p>
       <nav class="space-y-1" aria-label="Main">
-        <a href="#" class="mk-nav-item" aria-current="page" onclick="showScreen('po-list:mock');return false"><iconify-icon icon="ph:file-text" width="20" aria-hidden="true"></iconify-icon>Purchase orders</a>
-        <a href="#" class="mk-nav-item"><iconify-icon icon="ph:buildings" width="20" aria-hidden="true"></iconify-icon>Suppliers</a>
-        <a href="#" class="mk-nav-item"><iconify-icon icon="ph:chart-bar" width="20" aria-hidden="true"></iconify-icon>Reports</a>
+        <a href="#" class="mk-nav-item" aria-current="page" data-goto="po-list"><iconify-icon icon="ph:file-text" width="20" aria-hidden="true"></iconify-icon>Purchase orders</a>
+        <a href="#" class="mk-nav-item" data-goto="none"><iconify-icon icon="ph:buildings" width="20" aria-hidden="true"></iconify-icon>Suppliers</a>
+        <a href="#" class="mk-nav-item" data-goto="none"><iconify-icon icon="ph:chart-bar" width="20" aria-hidden="true"></iconify-icon>Reports</a>
       </nav>
     </aside>
     <div class="flex-1 min-w-0">
@@ -253,7 +253,7 @@
         <span class="mk-avatar">SK</span>
       </header>
       <main class="p-4 lg:p-6 max-w-6xl space-y-5 pb-28 lg:pb-6">
-        <nav class="mk-breadcrumb" aria-label="Breadcrumb"><a href="#" onclick="showScreen('po-list:mock');return false">Purchase orders</a><span aria-current="page">PO-2611-0042</span></nav>
+        <nav class="mk-breadcrumb" aria-label="Breadcrumb"><a href="#" data-goto="po-list">Purchase orders</a><span aria-current="page">PO-2611-0042</span></nav>
         <div class="flex flex-wrap items-start justify-between gap-4">
           <div class="space-y-1">
             <div class="flex items-center gap-3"><h1 class="text-2xl font-semibold tabular-nums">PO-2611-0042</h1><span class="mk-badge mk-badge-warning">Pending approval</span></div>
@@ -261,7 +261,7 @@
           </div>
           <div class="hidden lg:flex gap-2">
             <button class="mk-btn mk-btn-secondary" onclick="openDialog('reject-dlg')"><iconify-icon icon="ph:x-circle" width="20" aria-hidden="true"></iconify-icon>Reject</button>
-            <button class="mk-btn mk-btn-primary" onclick="showScreen('po-list:mock')"><iconify-icon icon="ph:check-circle" width="20" aria-hidden="true"></iconify-icon>Approve</button><span class="anno" data-device="desktop">2</span>
+            <button class="mk-btn mk-btn-primary" data-goto="po-list" data-task-success="T2"><iconify-icon icon="ph:check-circle" width="20" aria-hidden="true"></iconify-icon>Approve</button><span class="anno" data-device="desktop">2</span>
           </div>
         </div>
         <div class="grid sm:grid-cols-3 gap-3">
@@ -286,7 +286,7 @@
       </main>
       <div class="lg:hidden fixed bottom-0 inset-x-0 bg-surface border-t border-default p-3 flex gap-2">
         <button class="mk-btn mk-btn-secondary mk-btn-lg flex-1" onclick="openDialog('reject-dlg')"><iconify-icon icon="ph:x-circle" width="20" aria-hidden="true"></iconify-icon>Reject</button>
-        <button class="mk-btn mk-btn-primary mk-btn-lg flex-1" onclick="showScreen('po-list:mock')"><iconify-icon icon="ph:check-circle" width="20" aria-hidden="true"></iconify-icon>Approve</button>
+        <button class="mk-btn mk-btn-primary mk-btn-lg flex-1" data-goto="po-list" data-task-success="T2"><iconify-icon icon="ph:check-circle" width="20" aria-hidden="true"></iconify-icon>Approve</button>
       </div>
       <div id="reject-dlg" class="mk-scrim hidden">
         <div class="mk-modal space-y-4" role="dialog" aria-modal="true" aria-labelledby="rj-title">
@@ -297,7 +297,7 @@
             <textarea id="rj-reason" class="mk-textarea" aria-invalid="true" aria-describedby="rj-err">No</textarea>
             <p id="rj-err" class="mk-error">Tell the requester why (at least 5 characters).</p>
           </div>
-          <div class="flex justify-end gap-2"><button class="mk-btn mk-btn-secondary" onclick="closeDialog('reject-dlg')">Cancel</button><button class="mk-btn mk-btn-danger">Reject order</button></div>
+          <div class="flex justify-end gap-2"><button class="mk-btn mk-btn-secondary" onclick="closeDialog('reject-dlg')">Cancel</button><button class="mk-btn mk-btn-danger" data-goto="po-list" data-task-success="T3">Reject order</button></div>
         </div>
       </div>
     </div>
@@ -312,9 +312,9 @@
     <aside class="hidden lg:flex lg:flex-col w-60 shrink-0 bg-surface border-r border-default p-3 gap-1">
       <p class="font-semibold text-lg px-3 py-2 mb-2">Procura</p>
       <nav class="space-y-1" aria-label="Main">
-        <a href="#" class="mk-nav-item" aria-current="page" onclick="showScreen('po-list:mock');return false"><iconify-icon icon="ph:file-text" width="20" aria-hidden="true"></iconify-icon>Purchase orders</a>
-        <a href="#" class="mk-nav-item"><iconify-icon icon="ph:buildings" width="20" aria-hidden="true"></iconify-icon>Suppliers</a>
-        <a href="#" class="mk-nav-item"><iconify-icon icon="ph:chart-bar" width="20" aria-hidden="true"></iconify-icon>Reports</a>
+        <a href="#" class="mk-nav-item" aria-current="page" data-goto="po-list"><iconify-icon icon="ph:file-text" width="20" aria-hidden="true"></iconify-icon>Purchase orders</a>
+        <a href="#" class="mk-nav-item" data-goto="none"><iconify-icon icon="ph:buildings" width="20" aria-hidden="true"></iconify-icon>Suppliers</a>
+        <a href="#" class="mk-nav-item" data-goto="none"><iconify-icon icon="ph:chart-bar" width="20" aria-hidden="true"></iconify-icon>Reports</a>
       </nav>
     </aside>
     <div class="flex-1 min-w-0">
@@ -325,7 +325,7 @@
         <span class="mk-avatar">SK</span>
       </header>
       <main class="p-4 lg:p-6 max-w-3xl space-y-5">
-        <nav class="mk-breadcrumb" aria-label="Breadcrumb"><a href="#" onclick="showScreen('po-list:mock');return false">Purchase orders</a><span aria-current="page">New order</span></nav>
+        <nav class="mk-breadcrumb" aria-label="Breadcrumb"><a href="#" data-goto="po-list">Purchase orders</a><span aria-current="page">New order</span></nav>
         <h1 class="text-2xl font-semibold">New purchase order</h1>
         <div class="mk-card p-6 space-y-4">
           <div class="grid sm:grid-cols-2 gap-4">
@@ -344,15 +344,29 @@
           <label class="mk-check"><input type="checkbox" checked> Email the supplier a copy once approved</label>
         </div>
         <div class="sticky bottom-0 bg-page py-3 flex flex-wrap justify-end gap-2">
-          <button class="mk-btn mk-btn-ghost" onclick="showScreen('po-list:mock')">Cancel</button>
+          <button class="mk-btn mk-btn-ghost" data-goto="po-list">Cancel</button>
           <button class="mk-btn mk-btn-secondary">Save draft</button>
-          <button class="mk-btn mk-btn-primary" onclick="showScreen('po-detail:mock')">Submit for approval</button>
+          <button class="mk-btn mk-btn-primary" data-goto="po-detail" data-task-success="T4">Submit for approval</button>
         </div>
       </main>
     </div>
   </div>
 </section>
 <!-- ════════ /SCREEN: po-form:mock ════════ -->
+
+<!-- ════════ SCREEN: not-found:mock ════════ -->
+<section class="screen" id="not-found:mock" data-entry data-title="Order not found" data-module="Purchasing" data-device="responsive"
+         data-notes="The old order link no longer resolves|The only way forward is back to the purchase orders">
+  <main class="min-h-screen bg-page text-body flex items-center justify-center p-5">
+    <div class="mk-card max-w-md w-full text-center space-y-3">
+      <p class="font-semibold text-lg">Procura</p>
+      <h1 class="text-2xl font-semibold">This order is no longer available<span class="anno">1</span></h1>
+      <p class="text-sm text-muted">The link points to an old order. Go back to the purchase orders to continue.</p>
+      <a href="#" class="mk-btn mk-btn-primary" data-goto="po-list" data-task-success="T5">Back to purchase orders<span class="anno">2</span></a>
+    </div>
+  </main>
+</section>
+<!-- ════════ /SCREEN: not-found:mock ════════ -->
 
 <!-- ════════ SCREEN: design-system:mock ════════ -->
 <section class="screen" id="design-system:mock" data-title="Design system" data-module="Design system" data-device="responsive"
