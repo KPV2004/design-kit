@@ -877,6 +877,90 @@ def shared_checks(browser, root):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+
+
+def prototype_checks(browser, root):
+    """3.3 T3: data-goto (click/Enter, state/none/missing), focus/role, history, prototype
+    chrome/device frame, Exit, 375."""
+    def check(cond, what):
+        if not cond:
+            fail(f'prototype: {what}')
+    ctx = browser.new_context(viewport={'width': 1440, 'height': 900})
+    pg = ctx.new_page(); pg.route('https://**', block_cdn); pg.on('pageerror', lambda e: fail(f'prototype JS: {e}'))
+    pg.goto(root.resolve().as_uri() + '/mock.html?prototype=1&device=desktop', wait_until='domcontentloaded', timeout=60000)
+    pg.wait_for_timeout(2000)
+    check(pg.evaluate("document.body.classList.contains('proto')"), 'prototype mode did not open')
+    check(not pg.is_visible('#tb'), 'the engine toolbar is visible in prototype mode')
+    check(pg.is_visible('#proto-bar'), 'the prototype bar is missing')
+    frame = [f for f in pg.frames if f != pg.main_frame][0]
+    frame.evaluate("""(() => { const d=document.createElement('div'); d.id='dk-goto'; d.textContent='Go detail';
+      d.setAttribute('data-goto','po-detail'); d.style.cssText='position:fixed;left:8px;top:8px;z-index:99999;background:#fff;padding:8px';
+      document.body.appendChild(d); })()""")
+    pg.wait_for_timeout(300)
+    check(frame.get_attribute('#dk-goto', 'tabindex') == '0' and frame.get_attribute('#dk-goto', 'role') == 'link',
+          'a non-focusable data-goto did not get tabindex=0 and role=link')
+    frame.focus('#dk-goto'); pg.keyboard.press('Enter'); pg.wait_for_timeout(500)
+    check(pg.evaluate("document.getElementById('screen-select').value") == 'po-detail:mock', 'Enter on data-goto did not navigate')
+    check(pg.evaluate('location.hash') == '#po-detail:mock', 'data-goto did not push the screen hash')
+    pg.go_back(); pg.wait_for_timeout(400)
+    check(pg.evaluate("document.getElementById('screen-select').value") != 'po-detail:mock', 'back did not restore the screen')
+    frame.evaluate("""(() => { const a=document.createElement('a'); a.id='dk-none'; a.href='#'; a.textContent='Dead'; a.setAttribute('data-goto','none');
+      a.style.cssText='position:fixed;left:8px;top:50px;z-index:99999;background:#fff;padding:8px'; document.body.appendChild(a); })()""")
+    pg.wait_for_timeout(200); frame.click('#dk-none'); pg.wait_for_timeout(250)
+    check(pg.is_visible('#proto-toast') and 'Not part of this prototype' in pg.inner_text('#proto-toast'), 'none did not toast')
+    frame.evaluate("""(() => { const b=document.createElement('button'); b.id='dk-missing'; b.textContent='Missing'; b.setAttribute('data-goto','nope');
+      b.style.cssText='position:fixed;left:8px;top:90px;z-index:99999'; document.body.appendChild(b); })()""")
+    pg.wait_for_timeout(200); frame.click('#dk-missing'); pg.wait_for_timeout(250)
+    check('This screen is not part of the prototype' in pg.inner_text('#proto-toast'), 'a missing target did not toast')
+    pg.set_viewport_size({'width': 375, 'height': 812}); pg.wait_for_timeout(400)
+    check(pg.evaluate('document.documentElement.scrollWidth') <= 375, 'prototype scrolls sideways at 375')
+    pg.click('#proto-exit'); pg.wait_for_timeout(1500)
+    check(not pg.evaluate("document.body.classList.contains('proto')") and pg.is_visible('#tb'), 'Exit did not return to the engine shell')
+    ctx.close()
+
+
+def runner_checks(browser, root):
+    """3.3 T4 (local): Run session -> moderator -> participant task strip -> success ->
+    outcome/SEQ -> save; Esc never exits during a task."""
+    def check(cond, what):
+        if not cond:
+            fail(f'runner: {what}')
+    ctx = browser.new_context(viewport={'width': 1440, 'height': 900})
+    ctx.add_init_script("window.DESIGN_KIT_TASKS = {tasks:[{id:'T1',title:'Find the pending order',scenario:'Check what is waiting.',start:'login',success:{screen:'po-list'}}]}")
+    pg = ctx.new_page(); pg.route('https://**', block_cdn); pg.on('pageerror', lambda e: fail(f'runner JS: {e}'))
+    pg.goto(root.resolve().as_uri() + '/mock.html', wait_until='domcontentloaded', timeout=60000); pg.wait_for_timeout(2000)
+    with pg.expect_popup() as pop:
+        pg.click('#run-session')
+    mod = pop.value; mod.route('https://**', block_cdn); mod.on('pageerror', lambda e: fail(f'runner moderator JS: {e}'))
+    mod.wait_for_timeout(1500)
+    check(mod.is_visible('#moderator'), 'the moderator panel did not open')
+    check(mod.eval_on_selector_all('#mod-task option', 'els => els.length') == 1, 'the moderator did not load the task')
+    with mod.expect_popup() as pop2:
+        mod.click('#mod-open')
+    part = pop2.value; part.route('https://**', block_cdn); part.on('pageerror', lambda e: fail(f'runner participant JS: {e}'))
+    part.wait_for_selector('body', timeout=15000); part.wait_for_timeout(1800)
+    check(part.evaluate("document.body.classList.contains('proto')"), 'the participant is not in prototype mode')
+    check('Waiting for the moderator' in part.inner_text('#proto-task'), 'the waiting task strip is missing')
+    mod.click('#mod-start'); part.wait_for_timeout(800)
+    check('Task 1 of 1' in part.inner_text('#proto-task'), 'the participant task strip did not start')
+    part.keyboard.press('Escape'); part.wait_for_timeout(300)
+    check(part.evaluate("document.body.classList.contains('proto')"), 'Esc exited the prototype during a task')
+    frame = [f for f in part.frames if f != part.main_frame][0]
+    frame.locator('.screen.active button', has_text='Sign in').first.click(); part.wait_for_timeout(800)
+    check('Task complete' in part.inner_text('#proto-task'), 'the participant did not complete the task')
+    check('Task complete' in mod.inner_text('#mod-status'), 'the moderator did not detect success')
+    mod.click('[data-outcome=pass]'); mod.click('[data-seq="6"]')
+    with mod.expect_download() as dl:
+        mod.click('#mod-save')
+    check(dl.value.suggested_filename.startswith('results-'), 'Save did not download the aggregate JSON')
+    saved = mod.evaluate("JSON.parse(localStorage.getItem('design-kit.session.last'))")
+    check(saved.get('state') == 'complete' and saved.get('sessionId', '').startswith('s_') and saved['tasks'][0]['outcome'] == 'pass',
+          'the saved session is not complete/aggregate')
+    mod.close(); part.wait_for_timeout(1600)
+    check('Waiting for moderator' in part.inner_text('#proto-task'), 'closing the moderator did not show Waiting for moderator')
+    ctx.close()
+
+
 def main():
     try:
         from playwright.sync_api import sync_playwright
@@ -963,6 +1047,10 @@ def main():
             browser.close()
         browser = p.chromium.launch()
         shared_checks(browser, PROJECTS['example'])
+        browser.close()
+        browser = p.chromium.launch()
+        prototype_checks(browser, PROJECTS['example'])
+        runner_checks(browser, PROJECTS['example'])
         browser.close()
 
     print(f'\n{len(failures)} failure(s)')

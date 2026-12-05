@@ -79,6 +79,8 @@
         <span class="ml-2 text-muted">Theme:</span>
         <select id="theme-select" aria-label="Mockup theme"></select>
         <span class="ml-2 w-px h-5 bg-neutral-300"></span>
+        <button id="run-session" title="Run a usability session">Run session</button>
+        <button id="proto-open" title="Open the prototype">Prototype</button>
         <button id="c-mode" aria-pressed="false" title="Comment mode (C)">Comments <span id="c-count">0</span></button>
         <button id="c-export" title="Export comments as markdown">Export</button>
         <button id="c-sheet-toggle" class="c-sheet-toggle" aria-pressed="false" aria-controls="c-panel">Comments <span id="c-count-m">0</span></button>
@@ -88,6 +90,25 @@
       </div>
     </div>
   </div>
+  <div id="proto-bar" hidden>
+    <span class="proto-kicker">Prototype</span>
+    <span id="proto-task" class="proto-task" aria-live="polite"></span>
+    <span class="proto-spacer"></span>
+    <button id="proto-exit" type="button">Exit</button>
+    <kbd class="proto-esc">Esc</kbd>
+  </div>
+  <div id="proto-toast" class="proto-toast" role="status" aria-live="polite" hidden></div>
+  <section id="moderator" hidden>
+    <h1>Usability session</h1>
+    <p id="mod-status" class="mod-status" role="status">Open the participant window, then start a task.</p>
+    <label class="mod-field">Task <select id="mod-task"></select></label>
+    <div class="mod-actions"><button id="mod-open" type="button">Open participant window</button><button id="mod-start" type="button">Start task</button></div>
+    <div class="mod-metrics"><span>Clicks <b id="mod-clicks">0</b></span><span>Misclicks <b id="mod-misclicks">0</b></span><span>Path <b id="mod-path">-</b></span></div>
+    <div class="mod-group" role="group" aria-label="Outcome"><button type="button" data-outcome="pass">Pass</button><button type="button" data-outcome="help">Pass with help</button><button type="button" data-outcome="fail">Fail</button></div>
+    <div class="mod-group" role="group" aria-label="SEQ"><span>SEQ</span><button type="button" data-seq="1">1</button><button type="button" data-seq="2">2</button><button type="button" data-seq="3">3</button><button type="button" data-seq="4">4</button><button type="button" data-seq="5">5</button><button type="button" data-seq="6">6</button><button type="button" data-seq="7">7</button></div>
+    <label class="mod-field">Notes <textarea id="mod-notes" rows="3" maxlength="2000"></textarea></label>
+    <div class="mod-actions"><button id="mod-save" type="button">Save session</button><button id="mod-end" type="button">End session</button></div>
+  </section>
   <div id="stage" class="vp-desktop">
     <div id="device"><iframe id="frame" title="Mockup screen"></iframe></div>
     <div id="c-warning" class="c-warning hidden" role="status"></div>
@@ -337,6 +358,7 @@
       if (d.type === 'go') showScreen(d.id);
       if (d.type === 'state') applyState(d.value);
       if (d.type === 'anno') document.body.classList.toggle('hide-anno', !d.value);
+      if (d.type === 'prototype') document.body.classList.toggle('prototype', Boolean(d.value));
       if (d.type === 'theme') applyTheme(d.value);
       // live --c-* values (channels string) mirrored from the shell — realtime theme/design edits
       if (d.type === 'theme-vars' && d.map) for (const [t, v] of Object.entries(d.map)) document.documentElement.style.setProperty('--c-' + t, v);
@@ -647,6 +669,75 @@
       }, '*');
     }
 
+    /* ---------- data-goto (3.3): prototype navigation without inline JS ---------- */
+    const FOCUSABLE_DESC = 'a[href],button,input,select,textarea,[tabindex]';
+    function initGoto(root) {
+      const scope = root && root.querySelectorAll ? root : document;
+      const list = [];
+      if (root && root.matches && root.matches('[data-goto]')) list.push(root);
+      scope.querySelectorAll('[data-goto]').forEach(el => list.push(el));
+      for (const el of list) {
+        if (el.tagName === 'FORM') continue; // forms navigate on submit
+        const focusable = el.matches(FOCUSABLE_DESC) || el.querySelector(FOCUSABLE_DESC);
+        if (!focusable) {
+          if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '0');
+          if (!el.getAttribute('role') && !['TR', 'LI', 'SECTION', 'TABLE', 'TBODY', 'THEAD'].includes(el.tagName)) {
+            el.setAttribute('role', 'link');
+          }
+        }
+      }
+    }
+    function postGoto(el) {
+      const value = el.getAttribute('data-goto');
+      const state = el.getAttribute('data-goto-state');
+      if (!value) return; // verify error; runtime does nothing
+      if (value === 'none') { parent.postMessage({ type: 'goto-none' }, TARGET); return; }
+      parent.postMessage({ type: 'goto', id: value, state: state || null }, TARGET);
+    }
+    function setupGoto() {
+      initGoto(document);
+      document.addEventListener('click', e => {
+        if (commentMode) return; // comment mode owns clicks
+        const el = e.target.closest && e.target.closest('[data-goto]');
+        if (!el || el.tagName === 'FORM') return;
+        e.preventDefault(); e.stopPropagation();
+        postGoto(el);
+      }, true);
+      document.addEventListener('submit', e => {
+        const form = e.target.closest && e.target.closest('form[data-goto]');
+        if (!form) return;
+        e.preventDefault(); e.stopPropagation();
+        postGoto(form);
+      }, true);
+      document.addEventListener('keydown', e => {
+        if (e.key !== 'Enter' || commentMode) return;
+        const el = e.target.closest && e.target.closest('[data-goto]');
+        if (!el || el.tagName === 'FORM') return;
+        // Native controls already turn Enter/Space into a click; only the fallback needs this.
+        if (el.matches('a[href],button,input,select,textarea')) return;
+        if (e.target.matches('input,textarea,select,[contenteditable="true"]') && e.target !== el) return;
+        e.preventDefault(); e.stopPropagation();
+        postGoto(el);
+      }, true);
+      document.addEventListener('click', e => {
+        if (!document.body.classList.contains('prototype')) return;
+        const control = !!e.target.closest('a[href],button,input,select,textarea,[data-goto],[role="button"],[role="link"],[data-task-success]');
+        parent.postMessage({ type: 'runner-click', control }, TARGET);
+        const success = e.target.closest('[data-task-success]');
+        if (success) parent.postMessage({ type: 'task-success', marker: success.getAttribute('data-task-success') }, TARGET);
+      }, true);
+      document.addEventListener('keydown', e => {
+        if (e.key !== 'Enter' || !document.body.classList.contains('prototype')) return;
+        const success = e.target.closest('[data-task-success]');
+        if (!success || success.matches('a[href],button,input,select,textarea')) return;
+        e.preventDefault();
+        parent.postMessage({ type: 'task-success', marker: success.getAttribute('data-task-success') }, TARGET);
+      }, true);
+      // Content injected later (tests, generated screens) gets the same focus/role treatment.
+      new MutationObserver(list => list.forEach(m => m.addedNodes.forEach(n => { if (n.nodeType === 1) initGoto(n); })))
+        .observe(document.body, { childList: true, subtree: true });
+    }
+
     /* ---------- Keyboard & ARIA behavior (WAI-ARIA authoring patterns) ---------- */
     const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
     const visible = el => !!(el && el.offsetParent !== null);
@@ -787,11 +878,259 @@
     renderComponentGallery();
     initWidgets();
     showScreen(firstId());
+    setupGoto();
   } else {
     /* ---------- Shell mode: toolbar, device frame, notes ---------- */
     const $ = id => document.getElementById(id);
     const shell = $('shell'), stage = $('stage'), frame = $('frame'), sel = $('screen-select'), tb = $('tb');
     let current = null, vp = 'desktop';
+    const protoParams = new URLSearchParams(location.search);
+    const protoKey = 'design-kit.prototype.' + location.pathname;
+    const sessionMode = protoParams.get('session') === '1';
+    let proto = false, protoDevice = 'desktop';
+    const protoDevices = ['desktop', 'tablet', 'mobile'];
+    const protoWanted = protoParams.get('prototype');
+    protoDevice = protoDevices.includes(protoParams.get('device')) ? protoParams.get('device') : 'desktop';
+    if (protoWanted === '1') {
+      proto = true;
+      try { sessionStorage.setItem(protoKey, '1'); } catch {}
+    } else if (protoWanted === '0') {
+      try { sessionStorage.removeItem(protoKey); } catch {}
+    } else {
+      try { proto = sessionStorage.getItem(protoKey) === '1'; } catch {}
+    }
+    const protoBar = $('proto-bar'), protoToast = $('proto-toast');
+    const isModerator = sessionMode;
+    const runnerToken = protoParams.get('token') || '';
+    let runnerTask = null, runnerComplete = false, lastRunnerScreen = '';
+    function runnerActive() { return Boolean(runnerTask && !runnerComplete); }
+    function runnerSend(type, data) {
+      if (!window.opener || window.opener === window) return;
+      window.opener.postMessage({ channel: 'dk-usability', token: runnerToken, type, ...(data || {}) }, '*');
+    }
+    function notifyRunner(type, data) { if (runnerTask) runnerSend(type, data); }
+    function notifyNav(id, stateName) {
+      if (!runnerTask) return;
+      const base = id.replace(/:mock$/, '');
+      if (base === lastRunnerScreen) return;
+      lastRunnerScreen = base;
+      runnerSend('navigate', { screen: base, state: stateName || 'default' });
+    }
+    function setTaskStrip(text) { const el = $('proto-task'); if (el) el.textContent = text || ''; }
+
+    /* moderator side */
+    let modTasks = [], modParticipant = null, modIndex = 0, modTask = null;
+    let modClicks = 0, modMisclicks = 0, modPath = [], modStartedAt = '', modOutcome = '', modSeq = 0, modComplete = false;
+    let modSession = null, modRemote = null;
+    const modToken = protoParams.get('token') || (Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
+    function modStatus(text) { const el = $('mod-status'); if (el) el.textContent = text; }
+    function modPaintMetrics() {
+      if ($('mod-clicks')) $('mod-clicks').textContent = modClicks;
+      if ($('mod-misclicks')) $('mod-misclicks').textContent = modMisclicks;
+      if ($('mod-path')) $('mod-path').textContent = modPath.length ? modPath.join(' → ') : '-';
+    }
+    function modSend(type, data) {
+      modParticipant?.postMessage({ channel: 'dk-usability', token: modToken, type, ...(data || {}) }, '*');
+    }
+    async function loadModeratorTasks() {
+      const inline = window.DESIGN_KIT_TASKS;
+      if (inline) modTasks = Array.isArray(inline) ? inline : (inline.tasks || []);
+      else if (location.protocol !== 'file:') {
+        try {
+          const res = await fetch('usability-test.md', { cache: 'no-store' });
+          if (res.ok) {
+            const text = await res.text();
+            const match = text.match(/```json\s+usability-tasks\s*\n([\s\S]*?)\n```/);
+            if (match) modTasks = (JSON.parse(match[1]).tasks || []);
+          }
+        } catch {}
+      }
+      const select = $('mod-task');
+      if (select) {
+        select.textContent = '';
+        modTasks.forEach((task, i) => { const o = document.createElement('option'); o.value = String(i); o.textContent = task.id + ' · ' + task.title; select.appendChild(o); });
+      }
+      modStatus(modTasks.length ? 'Open the participant window, then start a task.' : 'No usability tasks found in usability-test.md.');
+    }
+    function modCompleteTask() {
+      if (!modTask || modComplete) return;
+      modComplete = true;
+      modSend('complete');
+      modStatus('Task complete — choose the outcome and SEQ, then Save session.');
+    }
+    function newOfflineSession() {
+      const date = new Date().toISOString().slice(0, 10);
+      return {
+        version: 1, sessionId: 's_' + date.replace(/-/g, '') + '_' + Math.random().toString(36).slice(2, 8),
+        date, startedAt: modStartedAt || new Date().toISOString(), state: 'started', revision: 0,
+        device: protoDevice, viewport: { w: window.innerWidth, h: window.innerHeight }, tasks: [], notes: '',
+      };
+    }
+    function modSave() {
+      if (!modTask) { modStatus('Start a task first.'); return; }
+      if (!modOutcome || !modSeq) { modStatus('Choose an outcome and a SEQ score first.'); return; }
+      const endedAt = new Date().toISOString();
+      const startedAt = modStartedAt || endedAt;
+      const durationMs = Math.max(0, Date.parse(endedAt) - Date.parse(startedAt));
+      const session = modSession || newOfflineSession();
+      session.endedAt = endedAt;
+      session.state = 'complete';
+      session.revision = modRemote ? modRemote.revision : (session.revision || 0);
+      session.tasks = [{
+        id: modTask.id, startedAt, endedAt, durationMs, clicks: modClicks, misclicks: modMisclicks,
+        path: modPath.length ? modPath : [modTask.start || modTask.entry || ''], outcome: modOutcome, seq: modSeq,
+        notes: ($('mod-notes')?.value || '').slice(0, 2000),
+      }];
+      try { localStorage.setItem('design-kit.session.last', JSON.stringify(session)); } catch {}
+      const aggregate = { version: 1, date: session.date, sessions: [session] };
+      try {
+        const blob = new Blob([JSON.stringify(aggregate, null, 2)], { type: 'application/json' });
+        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'results-' + session.date + '.json'; a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      } catch {}
+      if (location.protocol !== 'file:' && modRemote) {
+        fetch('/_usability/sessions/' + session.date + '/' + session.sessionId, {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(session),
+        }).then(async r => {
+          if (r.ok) { const d = await r.json(); modRemote.revision = d.revision; modStatus('Session saved.'); }
+          else modStatus('Saved locally; the server did not accept it.');
+        }).catch(() => modStatus('Saved locally; the server was not reachable.'));
+      } else modStatus('Session saved locally and downloaded.');
+    }
+    function initModerator() {
+      document.body.classList.add('moderator');
+      if ($('moderator')) $('moderator').hidden = false;
+      if ($('stage')) $('stage').hidden = true;
+      if ($('proto-bar')) $('proto-bar').hidden = true;
+      loadModeratorTasks();
+      if ($('mod-open')) $('mod-open').onclick = () => {
+        const url = new URL(location.href);
+        url.searchParams.set('prototype', '1');
+        url.searchParams.delete('session');
+        url.searchParams.set('token', modToken);
+        url.searchParams.set('device', protoDevice);
+        modParticipant = window.open(url.toString(), 'dkParticipant', 'width=1440,height=960');
+        modStatus('Waiting for the participant window.');
+      };
+      if ($('mod-start')) $('mod-start').onclick = () => {
+        modIndex = Number($('mod-task')?.value || 0);
+        modTask = modTasks[modIndex];
+        if (!modTask) { modStatus('No task selected.'); return; }
+        modClicks = 0; modMisclicks = 0; modPath = []; modOutcome = ''; modSeq = 0; modComplete = false;
+        modStartedAt = new Date().toISOString();
+        modSession = newOfflineSession();
+        modRemote = null;
+        modSession.tasks = [];
+        if (location.protocol !== 'file:') {
+          fetch('/_usability/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(modSession) })
+            .then(async r => {
+              if (r.ok) { const d = await r.json(); modRemote = { sessionId: d.sessionId, revision: d.revision || 0 }; modSession.sessionId = d.sessionId; modSession.revision = d.revision || 0; modSession.state = 'started'; }
+            }).catch(() => {});
+        }
+        modPaintMetrics();
+        modSend('task', { task: modTask, index: modIndex, total: modTasks.length });
+        modStatus('Task running: ' + modTask.id);
+      };
+      if ($('mod-task')) $('mod-task').onchange = () => { modStatus('Task selected; press Start task.'); };
+      document.querySelectorAll('[data-outcome]').forEach(b => b.onclick = () => { modOutcome = b.dataset.outcome; modStatus('Outcome: ' + b.textContent); });
+      document.querySelectorAll('[data-seq]').forEach(b => b.onclick = () => { modSeq = Number(b.dataset.seq); modStatus('SEQ: ' + modSeq); });
+      if ($('mod-save')) $('mod-save').onclick = modSave;
+      if ($('mod-end')) $('mod-end').onclick = () => {
+        if (modSession && modRemote) {
+          modSession.state = 'incomplete';
+          fetch('/_usability/sessions/' + modSession.date + '/' + modSession.sessionId, {
+            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(modSession),
+          }).catch(() => {});
+        }
+        modParticipant?.close(); modStatus('Session ended.');
+      };
+    }
+    if (isModerator) initModerator();
+    window.addEventListener('pagehide', () => {
+      if (!isModerator || !modSession || !modRemote || modSession.state === 'complete') return;
+      modSession.state = 'incomplete';
+      try {
+        navigator.sendBeacon('/_usability/sessions/' + modSession.date + '/' + modSession.sessionId,
+          new Blob([JSON.stringify(modSession)], { type: 'application/json' }));
+      } catch {}
+    });
+
+    if (runnerToken) {
+      setTimeout(() => runnerSend('hello'), 0);
+      window.addEventListener('message', e => {
+        if (e.source !== window.opener || !window.opener) return;
+        const d = e.data || {};
+        if (d.channel !== 'dk-usability' || (runnerToken && d.token !== runnerToken)) return;
+        if (d.type === 'session' && d.device) { protoDevice = d.device; setProtoDevice(protoDevice); }
+        if (d.type === 'task') {
+          runnerTask = d.task; runnerComplete = false; lastRunnerScreen = '';
+          setTaskStrip('Task ' + (d.index + 1) + ' of ' + d.total + ' · ' + d.task.title);
+          const start = (d.task.start || d.task.entry || 'login') + ':mock';
+          if (byId(start)) showScreen(start, { history: true, state: 'default' });
+        }
+        if (d.type === 'complete') {
+          runnerComplete = true;
+          setTaskStrip('Task complete · Thanks. Please wait for the moderator.');
+        }
+      });
+      setTaskStrip('Waiting for the moderator to start the session.');
+      setInterval(() => {
+        if (!runnerTask) return;
+        if (!window.opener || window.opener.closed) {
+          runnerTask = null; runnerComplete = false;
+          setTaskStrip('Waiting for moderator');
+        }
+      }, 1000);
+    }
+    window.addEventListener('message', e => {
+      if (!isModerator || e.source !== modParticipant) return;
+      const d = e.data || {};
+      if (d.channel !== 'dk-usability' || d.token !== modToken) return;
+      if (d.type === 'hello') { modSend('session', { device: protoDevice }); modStatus('Participant connected. Press Start task.'); }
+      if (d.type === 'click') { modClicks++; if (!d.control) modMisclicks++; modPaintMetrics(); }
+      if (d.type === 'navigate' && modTask && !modComplete) {
+        if (modPath[modPath.length - 1] !== d.screen) modPath.push(d.screen);
+        modPaintMetrics();
+        const success = modTask.success || {};
+        if (!success.marker && d.screen === success.screen && (!success.state || success.state === d.state)) modCompleteTask();
+      }
+      if (d.type === 'task-success' && modTask && !modComplete) {
+        if ((modTask.success || {}).marker === d.marker) modCompleteTask();
+      }
+    });
+    function showProtoToast(message, ms = 2000) {
+      if (!protoToast) return;
+      protoToast.textContent = message;
+      protoToast.hidden = false;
+      clearTimeout(protoToast._hide);
+      protoToast._hide = setTimeout(() => { protoToast.hidden = true; }, ms);
+    }
+    function setProtoDevice(device) {
+      protoDevice = protoDevices.includes(device) ? device : 'desktop';
+      document.body.classList.remove('proto-desktop', 'proto-tablet', 'proto-mobile');
+      document.body.classList.add('proto-' + protoDevice);
+    }
+    function applyPrototype(on) {
+      proto = Boolean(on);
+      document.body.classList.toggle('proto', proto);
+      if (protoBar) protoBar.hidden = !proto;
+      if (proto) {
+        setProtoDevice(protoDevice);
+        frame.contentWindow?.postMessage({ type: 'prototype', value: true }, TARGET);
+      } else {
+        document.body.classList.remove('proto-desktop', 'proto-tablet', 'proto-mobile');
+        frame.contentWindow?.postMessage({ type: 'prototype', value: false }, TARGET);
+      }
+    }
+    function exitPrototype() {
+      try { sessionStorage.removeItem(protoKey); } catch {}
+      const url = new URL(location.href);
+      url.searchParams.delete('prototype');
+      url.searchParams.delete('device');
+      url.searchParams.delete('session');
+      url.searchParams.delete('token');
+      location.href = url.toString();
+    }
 
     // Grouped dropdown by module
     const groups = {};
@@ -826,11 +1165,28 @@
       $('n-hint').classList.toggle('hidden', !hint);
       $('n-hint').querySelector('p:last-child').textContent = hint;
     }
-    function sync(id) {
+    function sync(id, historyMode = 'push', stateValue) {
       current = id; missingIds = new Set(); selectedIds = new Set(); sel.value = id; renderNotes(id); setViewport(null, false); renderComments();
-      if (location.hash !== '#' + id) history.replaceState(null, '', '#' + id);
+      const stateName = stateValue || ($('state-select') && $('state-select').value) || 'default';
+      notifyNav(id, stateName);
+      const entry = { screen: id, state: stateName };
+      const same = history.state && history.state.screen === id && history.state.state === stateName;
+      try {
+        if (historyMode === 'push' && !same) history.pushState(entry, '', '#' + id);
+        else if (historyMode === 'replace') history.replaceState(entry, '', '#' + id);
+        else if (historyMode !== 'none' && location.hash !== '#' + id) history.replaceState(entry, '', '#' + id);
+      } catch (error) {
+        if (historyMode !== 'none') { try { location.hash = id; } catch (e) {} }
+      }
     }
-    window.showScreen = function (id) { if (!byId(id)) return; sync(id); frame.contentWindow?.postMessage({ type: 'go', id }, TARGET); postPins(); };
+    window.showScreen = function (id, opts = {}) {
+      if (!byId(id)) return;
+      if (opts.state && $('state-select')) $('state-select').value = opts.state;
+      sync(id, opts.history === false ? 'none' : 'push', opts.state);
+      frame.contentWindow?.postMessage({ type: 'go', id }, TARGET);
+      if (opts.state) frame.contentWindow?.postMessage({ type: 'state', value: opts.state }, TARGET);
+      postPins();
+    };
     window.step = d => showScreen(ids[(ids.indexOf(current) + d + ids.length) % ids.length]);
 
     /* ---------- Comments: same system as the wireframe, stored per mock path ---------- */
@@ -1163,7 +1519,30 @@
     window.addEventListener('message', e => {
       if (e.source !== frame.contentWindow || (!FILE && e.origin !== location.origin)) return;
       const d = e.data || {};
-      if (d.type === 'screen' && d.id !== current && byId(d.id)) { sync(d.id); postPins(); }
+      if (d.type === 'screen' && d.id !== current && byId(d.id)) { sync(d.id, 'push'); postPins(); }
+      if (d.type === 'goto') {
+        const raw = String(d.id || '');
+        if (!raw) return;
+        const target = raw.endsWith(':mock') ? raw : raw + ':mock';
+        if (!byId(target)) {
+          showProtoToast('This screen is not part of the prototype', 2500);
+          console.warn('data-goto target not found:', raw);
+          return;
+        }
+        const stateSelect = $('state-select');
+        const knownState = d.state && stateSelect && [...stateSelect.options].some(o => o.value === d.state);
+        if (d.state && !knownState) console.warn('data-goto-state not found, using default:', d.state);
+        const stateName = knownState ? d.state : 'default';
+        if (stateSelect) stateSelect.value = stateName;
+        sync(target, 'push', stateName);
+        frame.contentWindow?.postMessage({ type: 'go', id: target }, TARGET);
+        if (stateName !== 'default' || d.state) frame.contentWindow?.postMessage({ type: 'state', value: stateName }, TARGET);
+        postPins();
+        return;
+      }
+      if (d.type === 'goto-none') { showProtoToast('Not part of this prototype', 2000); return; }
+      if (d.type === 'runner-click') { notifyRunner('click', { control: Boolean(d.control) }); return; }
+      if (d.type === 'task-success') { notifyRunner('task-success', { marker: d.marker }); return; }
       if (d.type === 'comment-add') addComment(d);
       if (d.type === 'comment-focus') cardFor(d.id)?.querySelector('textarea')?.focus();
       if (d.type === 'comment-group') {
@@ -1184,6 +1563,7 @@
       frame.contentWindow.postMessage({ type: 'theme', value: themeSel.value }, TARGET);
       frame.contentWindow.postMessage({ type: 'go', id: current }, TARGET);
       frame.contentWindow.postMessage({ type: 'comment-mode', value: commentMode }, TARGET);
+      frame.contentWindow.postMessage({ type: 'prototype', value: proto }, TARGET);
       postPins();
     });
     sel.onchange = () => showScreen(sel.value);
@@ -1234,7 +1614,40 @@
 
     renderComponentGallery();
     const start = firstId();
-    sync(start);
+    sync(start, 'replace');
+    applyPrototype(proto);
+    if ($('run-session')) $('run-session').onclick = () => {
+      const url = new URL(location.href);
+      url.searchParams.set('prototype', '1');
+      url.searchParams.set('session', '1');
+      url.searchParams.set('device', protoDevices.includes(vp) ? vp : 'desktop');
+      window.open(url.toString(), 'dkModerator', 'width=460,height=960');
+    };
+    if ($('proto-open')) $('proto-open').onclick = () => {
+      const url = new URL(location.href);
+      url.searchParams.set('prototype', '1');
+      url.searchParams.set('device', protoDevices.includes(vp) ? vp : protoDevice);
+      location.href = url.toString();
+    };
+    if ($('proto-exit')) $('proto-exit').onclick = () => {
+      if (runnerActive() && !window.confirm('End this session? The current task will be marked incomplete.')) return;
+      exitPrototype();
+    };
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'Escape' || !proto) return;
+      if (runnerActive()) return; // a running task exits only through Exit + confirm
+      if (document.querySelector('dialog[open], [role="dialog"]:not([hidden])')) return;
+      exitPrototype();
+    });
+    window.addEventListener('popstate', e => {
+      const st = e.state || {};
+      const id = st.screen || (location.hash.slice(1) ? location.hash.slice(1) + ':mock' : '');
+      if (!id || !byId(id)) return;
+      sync(id, 'none', st.state);
+      frame.contentWindow?.postMessage({ type: 'go', id }, TARGET);
+      if (st.state) frame.contentWindow?.postMessage({ type: 'state', value: st.state }, TARGET);
+      postPins();
+    });
     saveComments();
     frame.src = location.pathname.split('/').pop() + '?frame=1#' + start;
     setTbh();

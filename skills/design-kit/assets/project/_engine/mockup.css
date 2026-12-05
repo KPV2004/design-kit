@@ -330,3 +330,53 @@ body.is-commenting .screen { cursor:crosshair; }
   .c-filters button, .c-import, .rv-import, .c-retry, .rv-retry, .c-more { min-height:44px; padding-top:8px; padding-bottom:8px; }
   .c-more { display:inline-flex; align-items:center; }
 }
+
+/* ---- 3.3 prototype mode ---- */
+#proto-bar { display:none; align-items:center; gap:10px; min-height:36px; padding:0 12px; background:#283233; color:#fff;
+  font:12px/1.4 system-ui, sans-serif; }
+body.proto #proto-bar { display:flex; }
+body.proto { overflow:hidden; background:#e9edef; }
+body.proto #tb, body.proto #notes, body.proto #c-warning, body.proto .c-warning { display:none !important; }
+body.proto #stage { display:flex; flex-direction:column; min-height:100dvh; padding:0; gap:0; }
+body.proto #device { flex:1; display:flex; align-items:center; justify-content:center; padding:8px; overflow:hidden; min-width:0; }
+body.proto #frame { flex:none; box-sizing:border-box; border:8px solid #18181b; border-radius:14px; box-shadow:0 10px 30px rgb(0 0 0 / .25); background:#fff; }
+body.proto.proto-desktop #frame { width:min(1440px, calc(100vw - 32px)); height:min(900px, calc(100dvh - 56px)); }
+body.proto.proto-tablet #frame { width:min(768px, calc(100vw - 28px)); height:min(1024px, calc(100dvh - 60px)); border-width:10px; border-radius:22px; }
+body.proto.proto-mobile #frame { width:min(375px, calc(100vw - 20px)); height:min(812px, calc(100dvh - 60px)); border-width:10px; border-radius:30px; }
+.proto-kicker { font-weight:700; letter-spacing:.12em; text-transform:uppercase; font-size:10px; color:#8fe3ec; }
+.proto-task { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.proto-spacer { flex:1; }
+body.proto #proto-exit { background:#fff; color:#283233; border:1px solid #fff; border-radius:6px; padding:4px 10px; font:600 12px/1.4 system-ui, sans-serif; cursor:pointer; min-height:32px; }
+.proto-esc { font:11px/1.4 ui-monospace, monospace; border:1px solid #ffffff66; border-radius:4px; padding:1px 5px; }
+.proto-toast { position:fixed; left:50%; bottom:22px; transform:translateX(-50%); z-index:9999; max-width:calc(100% - 24px);
+  padding:8px 14px; border-radius:999px; background:#283233; color:#fff; font:600 12px/1.4 system-ui, sans-serif;
+  box-shadow:0 6px 20px rgb(0 0 0 / .3); }
+@media (max-width:700px) {
+  #proto-bar { min-height:44px; }
+  body.proto #proto-exit { min-height:44px; }
+  .proto-esc { display:none; }
+  .proto-toast { bottom:12px; }
+}
+/* prototype view of the frame: no pins/annotations */
+.prototype .mk-pin-layer, .prototype .mk-pin, .prototype .anno { display:none !important; }
+
+/* ---- 3.3 local session moderator ---- */
+#moderator { display:none; box-sizing:border-box; width:min(420px, 100vw); margin:0 auto; padding:18px 16px 24px; }
+body.moderator { background:#f1f5f9; overflow:auto; }
+body.moderator #tb, body.moderator #stage, body.moderator #proto-bar, body.moderator #proto-toast { display:none !important; }
+body.moderator #moderator { display:block; }
+#moderator h1 { margin:0 0 6px; font-size:18px; font-weight:600; color:#283233; }
+.mod-status { margin:0 0 14px; font-size:13px; color:#4f5d5f; }
+.mod-field { display:grid; gap:4px; margin:0 0 12px; font-size:12px; color:#4f5d5f; }
+.mod-field select, .mod-field textarea { width:100%; min-height:32px; border:1px solid #cbd5e1; border-radius:6px; padding:5px 8px; font:inherit; background:#fff; }
+.mod-actions { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 12px; }
+.mod-actions button, .mod-group button { min-height:32px; padding:0 10px; border:1px solid #cbd5e1; border-radius:6px; background:#fff; color:#283233; font:600 12px/1.4 system-ui, sans-serif; cursor:pointer; }
+.mod-actions button:first-child { background:#08717d; border-color:#08717d; color:#fff; }
+.mod-metrics { display:flex; flex-wrap:wrap; gap:10px; margin:0 0 12px; font-size:12px; color:#4f5d5f; }
+.mod-metrics b { color:#283233; font-variant-numeric:tabular-nums; }
+.mod-group { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:0 0 12px; font-size:12px; color:#4f5d5f; }
+.mod-group button[aria-pressed="true"] { background:#283233; border-color:#283233; color:#fff; }
+.mod-group button:focus-visible, .mod-actions button:focus-visible, .mod-field select:focus-visible, .mod-field textarea:focus-visible { outline:2px solid #6366f1; outline-offset:2px; }
+@media (max-width:700px) {
+  .mod-actions button, .mod-group button, .mod-field select, .mod-field textarea { min-height:44px; }
+}
