@@ -706,6 +706,8 @@
         if (commentMode) return; // comment mode owns clicks
         const el = e.target.closest && e.target.closest('[data-goto]');
         if (!el || el.tagName === 'FORM') return;
+        const interactive = e.target.closest('a[href],button,input,select,textarea,[role="button"],[role="link"]');
+        if (interactive && interactive !== el && el.contains(interactive)) return; // let the inner control act
         e.preventDefault(); e.stopPropagation();
         postGoto(el);
       }, true);
@@ -738,6 +740,11 @@
         if (!success || success.matches('a[href],button,input,select,textarea')) return;
         e.preventDefault();
         parent.postMessage({ type: 'task-success', marker: success.getAttribute('data-task-success') }, TARGET);
+      }, true);
+      document.addEventListener('keydown', e => {
+        if (e.key !== 'Escape') return;
+        if (document.querySelector('.screen.active dialog[open], .screen.active .mk-scrim:not(.hidden), .screen.active .mk-menu:not([hidden])')) return;
+        parent.postMessage({ type: 'exit-request' }, TARGET);
       }, true);
       // Content injected later (tests, generated screens) gets the same focus/role treatment.
       new MutationObserver(list => list.forEach(m => m.addedNodes.forEach(n => { if (n.nodeType === 1) initGoto(n); })))
@@ -926,8 +933,8 @@
 
     /* moderator side */
     let modTasks = [], modParticipant = null, modIndex = 0, modTask = null;
-    let modClicks = 0, modMisclicks = 0, modPath = [], modStartedAt = '', modOutcome = '', modSeq = 0, modComplete = false;
-    let modSession = null, modRemote = null;
+    let modClicks = 0, modMisclicks = 0, modPath = [], modStartedAt = '', modTaskStartedAt = '', modTaskEndedAt = '', modOutcome = '', modSeq = 0, modComplete = false;
+    let modSession = null, modRemote = null, modCreating = null, modSaving = null;
     const modToken = protoParams.get('token') || (Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
     function modStatus(text) { const el = $('mod-status'); if (el) el.textContent = text; }
     function modPaintMetrics() {
@@ -941,7 +948,13 @@
     async function loadModeratorTasks() {
       const inline = window.DESIGN_KIT_TASKS;
       if (inline) modTasks = Array.isArray(inline) ? inline : (inline.tasks || []);
-      else if (location.protocol !== 'file:') {
+      if (!modTasks.length) {
+        const embedded = document.getElementById('dk-usability-tasks');
+        if (embedded) {
+          try { const data = JSON.parse(embedded.textContent); modTasks = Array.isArray(data) ? data : (data.tasks || []); } catch {}
+        }
+      }
+      if (!modTasks.length && location.protocol !== 'file:') {
         try {
           const res = await fetch('usability-test.md', { cache: 'no-store' });
           if (res.ok) {
@@ -961,6 +974,7 @@
     function modCompleteTask() {
       if (!modTask || modComplete) return;
       modComplete = true;
+      modTaskEndedAt = new Date().toISOString();
       modSend('complete');
       modStatus('Task complete — choose the outcome and SEQ, then Save session.');
     }
@@ -978,21 +992,26 @@
         device: protoDevice, viewport: { w: window.innerWidth, h: window.innerHeight }, tasks: [], notes: '',
       };
     }
-    function modSave() {
+    async function modSave() {
       if (!modTask) { modStatus('Start a task first.'); return; }
       if (!modOutcome || !modSeq) { modStatus('Choose an outcome and a SEQ score first.'); return; }
-      const endedAt = new Date().toISOString();
-      const startedAt = modStartedAt || endedAt;
+      if (modCreating) { try { await modCreating; } catch {} }
+      const endedAt = modTaskEndedAt || new Date().toISOString();
+      const startedAt = modTaskStartedAt || endedAt;
       const durationMs = Math.max(0, Date.parse(endedAt) - Date.parse(startedAt));
       const session = modSession || newOfflineSession();
-      session.endedAt = endedAt;
-      session.state = 'complete';
+      session.startedAt = session.startedAt || (modStartedAt || startedAt);
+      session.endedAt = new Date().toISOString();
+      session.state = 'incomplete';
       session.revision = modRemote ? modRemote.revision : (session.revision || 0);
-      session.tasks = [{
+      session.tasks = session.tasks || [];
+      const row = {
         id: modTask.id, startedAt, endedAt, durationMs, clicks: modClicks, misclicks: modMisclicks,
         path: modPath.length ? modPath : [modTask.start || modTask.entry || ''], outcome: modOutcome, seq: modSeq,
         notes: ($('mod-notes')?.value || '').slice(0, 2000),
-      }];
+      };
+      const existing = session.tasks.findIndex(t => t.id === row.id);
+      if (existing >= 0) session.tasks[existing] = row; else session.tasks.push(row);
       try { localStorage.setItem('design-kit.session.last', JSON.stringify(session)); } catch {}
       const aggregate = { version: 1, date: session.date, sessions: [session] };
       try {
@@ -1001,14 +1020,15 @@
         setTimeout(() => URL.revokeObjectURL(a.href), 1000);
       } catch {}
       if (location.protocol !== 'file:' && modRemote) {
-        fetch('/_usability/sessions/' + session.date + '/' + session.sessionId, {
-          method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(session),
-        }).then(async r => {
-          if (r.ok) { const d = await r.json(); modRemote.revision = d.revision; modStatus('Session saved.'); }
+        try {
+          const r = await fetch('/_usability/sessions/' + session.date + '/' + session.sessionId, {
+            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(session),
+          });
+          if (r.ok) { const d = await r.json(); modRemote.revision = d.revision; modStatus('Task saved.'); }
           else modStatus('Saved locally; the server did not accept it.');
-        }).catch(() => modStatus('Saved locally; the server was not reachable.'));
+        } catch { modStatus('Saved locally; the server was not reachable.'); }
       } else modStatus('Session saved locally and downloaded.');
-      modStatus((location.protocol !== 'file:' && modRemote ? 'Session saved' : 'Session saved locally') + ' · ' + modOutcome + ' · SEQ ' + modSeq + ' · ' + Math.round(durationMs / 1000) + 's');
+      modStatus((location.protocol !== 'file:' && modRemote ? 'Task saved' : 'Task saved locally') + ' · ' + modOutcome + ' · SEQ ' + modSeq + ' · ' + Math.round(durationMs / 1000) + 's');
     }
     function initModerator() {
       document.body.classList.add('moderator');
@@ -1044,16 +1064,19 @@
         modTask = modTasks[modIndex];
         if (!modTask) { modStatus('No task selected.'); return; }
         modClicks = 0; modMisclicks = 0; modPath = []; modOutcome = ''; modSeq = 0; modComplete = false;
-        modStartedAt = new Date().toISOString();
-        modSession = newOfflineSession();
-        modRemote = null;
-        try { sessionStorage.setItem('design-kit.moderator.active', JSON.stringify({ date: modSession.date, sessionId: modSession.sessionId })); } catch {}
-        modSession.tasks = [];
-        if (location.protocol !== 'file:') {
-          fetch('/_usability/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(modSession) })
-            .then(async r => {
-              if (r.ok) { const d = await r.json(); modRemote = { sessionId: d.sessionId, revision: d.revision || 0 }; modSession.sessionId = d.sessionId; modSession.revision = d.revision || 0; modSession.state = 'started'; }
-            }).catch(() => {});
+        modTaskStartedAt = new Date().toISOString();
+        modTaskEndedAt = '';
+        if (!modSession) {
+          modStartedAt = modTaskStartedAt;
+          modSession = newOfflineSession();
+          modRemote = null;
+          try { sessionStorage.setItem('design-kit.moderator.active', JSON.stringify({ date: modSession.date, sessionId: modSession.sessionId })); } catch {}
+          if (location.protocol !== 'file:') {
+            modCreating = fetch('/_usability/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(modSession) })
+              .then(async r => {
+                if (r.ok) { const d = await r.json(); modRemote = { sessionId: d.sessionId, revision: d.revision || 0 }; modSession.sessionId = d.sessionId; modSession.revision = d.revision || 0; modSession.state = 'started'; }
+              }).catch(() => {}).finally(() => { modCreating = null; });
+          }
         }
         modPaintMetrics();
         if ($('mod-scenario')) $('mod-scenario').textContent = modTask.scenario || '';
@@ -1067,15 +1090,35 @@
       };
       document.querySelectorAll('[data-outcome]').forEach(b => b.onclick = () => { modOutcome = b.dataset.outcome; modStatus('Outcome: ' + b.textContent); });
       document.querySelectorAll('[data-seq]').forEach(b => b.onclick = () => { modSeq = Number(b.dataset.seq); modStatus('SEQ: ' + modSeq); });
-      if ($('mod-save')) $('mod-save').onclick = modSave;
-      if ($('mod-end')) $('mod-end').onclick = () => {
-        if (modSession && modRemote) {
-          modSession.state = 'incomplete';
-          fetch('/_usability/sessions/' + modSession.date + '/' + modSession.sessionId, {
-            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(modSession),
-          }).catch(() => {});
+      if ($('mod-save')) $('mod-save').onclick = async () => {
+        if (modSaving) return;
+        modSaving = modSave();
+        try { await modSaving; } finally { modSaving = null; }
+      };
+      if ($('mod-end')) $('mod-end').onclick = async () => {
+        if (modSaving) { try { await modSaving; } catch {} }
+        if (!modSession) { modParticipant?.close(); modStatus('No session to end.'); return; }
+        const allDone = modSession.tasks.length > 0 && modSession.tasks.every(t => t.outcome && t.seq);
+        modSession.state = allDone && !runnerActive() ? 'complete' : 'incomplete';
+        modSession.endedAt = new Date().toISOString();
+        if (modCreating) { try { await modCreating; } catch {} }
+        if (modRemote) {
+          try {
+            const r = await fetch('/_usability/sessions/' + modSession.date + '/' + modSession.sessionId, {
+              method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(modSession),
+            });
+            if (r.ok) { const d = await r.json(); modRemote.revision = d.revision; }
+          } catch {}
         }
-        modParticipant?.close(); modStatus('Session ended.');
+        try {
+          const aggregate = { version: 1, date: modSession.date, sessions: [modSession] };
+          const blob = new Blob([JSON.stringify(aggregate, null, 2)], { type: 'application/json' });
+          const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'results-' + modSession.date + '.json'; a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        } catch {}
+        try { localStorage.setItem('design-kit.session.last', JSON.stringify(modSession)); } catch {}
+        modParticipant?.close();
+        modStatus('Session ' + modSession.state + ' · ' + modSession.tasks.length + ' task(s) · ' + modSession.tasks.map(t => t.id + ' ' + t.outcome + '/SEQ ' + t.seq).join(' · '));
       };
     }
     if (isModerator) initModerator();
@@ -1121,6 +1164,15 @@
       if (d.channel !== 'dk-usability' || d.token !== modToken) return;
       if (d.type === 'hello') { modSend('session', { device: protoDevice }); modStatus('Participant connected. Press Start task.'); }
       if (d.type === 'click') { modClicks++; if (!d.control) modMisclicks++; modPaintMetrics(); }
+      if (d.type === 'abandon') {
+        if (modSession) {
+          modSession.state = 'incomplete'; modSession.endedAt = new Date().toISOString();
+          if (modRemote) fetch('/_usability/sessions/' + modSession.date + '/' + modSession.sessionId, {
+            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(modSession),
+          }).catch(() => {});
+        }
+        modStatus('Participant left · session incomplete');
+      }
       if (d.type === 'navigate' && modTask && !modComplete) {
         if (modPath[modPath.length - 1] !== d.screen) modPath.push(d.screen);
         modPaintMetrics();
@@ -1574,6 +1626,7 @@
         return;
       }
       if (d.type === 'goto-none') { showProtoToast('Not part of this prototype', 2000); return; }
+      if (d.type === 'exit-request') { if (proto && !runnerActive()) exitPrototype(); return; }
       if (d.type === 'runner-click') { notifyRunner('click', { control: Boolean(d.control) }); return; }
       if (d.type === 'task-success') { notifyRunner('task-success', { marker: d.marker }); return; }
       if (d.type === 'comment-add') addComment(d);
@@ -1671,7 +1724,10 @@
       exitPrototype();
     };
     if ($('proto-keep')) $('proto-keep').onclick = () => $('proto-exit-dialog')?.close();
-    if ($('proto-end')) $('proto-end').onclick = () => { $('proto-exit-dialog')?.close(); exitPrototype(); };
+    if ($('proto-end')) $('proto-end').onclick = () => {
+      if (runnerTask) runnerSend('abandon');
+      $('proto-exit-dialog')?.close(); exitPrototype();
+    };
     document.addEventListener('keydown', e => {
       if (e.key !== 'Escape' || !proto) return;
       if (runnerActive()) return; // a running task exits only through Exit + confirm

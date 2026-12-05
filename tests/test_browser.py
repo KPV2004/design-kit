@@ -914,8 +914,9 @@ def prototype_checks(browser, root):
     check('This screen is not part of the prototype' in pg.inner_text('#proto-toast'), 'a missing target did not toast')
     pg.set_viewport_size({'width': 375, 'height': 812}); pg.wait_for_timeout(400)
     check(pg.evaluate('document.documentElement.scrollWidth') <= 375, 'prototype scrolls sideways at 375')
-    pg.click('#proto-exit'); pg.wait_for_timeout(1500)
-    check(not pg.evaluate("document.body.classList.contains('proto')") and pg.is_visible('#tb'), 'Exit did not return to the engine shell')
+    frame.evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))")
+    pg.wait_for_timeout(1500)
+    check(not pg.evaluate("document.body.classList.contains('proto')") and pg.is_visible('#tb'), 'Escape from the frame did not return to the engine shell')
     ctx.close()
 
 
@@ -926,7 +927,7 @@ def runner_checks(browser, root):
         if not cond:
             fail(f'runner: {what}')
     ctx = browser.new_context(viewport={'width': 1440, 'height': 900})
-    ctx.add_init_script("window.DESIGN_KIT_TASKS = {tasks:[{id:'T1',title:'Find the pending order',scenario:'Check what is waiting.',start:'login',success:{screen:'po-list'}}]}")
+    ctx.add_init_script("window.DESIGN_KIT_TASKS = {tasks:[{id:'T1',title:'Find the pending order',scenario:'Check what is waiting.',start:'login',success:{screen:'po-list'}},{id:'T2',title:'Find it again',scenario:'Do it again.',start:'login',success:{screen:'po-list'}}]}")
     pg = ctx.new_page(); pg.route('https://**', block_cdn); pg.on('pageerror', lambda e: fail(f'runner JS: {e}'))
     pg.goto(root.resolve().as_uri() + '/mock.html', wait_until='domcontentloaded', timeout=60000); pg.wait_for_timeout(2000)
     with pg.expect_popup() as pop:
@@ -934,7 +935,7 @@ def runner_checks(browser, root):
     mod = pop.value; mod.route('https://**', block_cdn); mod.on('pageerror', lambda e: fail(f'runner moderator JS: {e}'))
     mod.wait_for_timeout(1500)
     check(mod.is_visible('#moderator'), 'the moderator panel did not open')
-    check(mod.eval_on_selector_all('#mod-task option', 'els => els.length') == 1, 'the moderator did not load the task')
+    check(mod.eval_on_selector_all('#mod-task option', 'els => els.length') == 2, 'the moderator did not load the tasks')
     with mod.expect_popup() as pop2:
         mod.click('#mod-open')
     part = pop2.value; part.route('https://**', block_cdn); part.on('pageerror', lambda e: fail(f'runner participant JS: {e}'))
@@ -942,10 +943,14 @@ def runner_checks(browser, root):
     check(part.evaluate("document.body.classList.contains('proto')"), 'the participant is not in prototype mode')
     check('Waiting for the moderator' in part.inner_text('#proto-task'), 'the waiting task strip is missing')
     mod.click('#mod-start'); part.wait_for_timeout(800)
-    check('Task 1 of 1' in part.inner_text('#proto-task'), 'the participant task strip did not start')
-    part.keyboard.press('Escape'); part.wait_for_timeout(300)
-    check(part.evaluate("document.body.classList.contains('proto')"), 'Esc exited the prototype during a task')
+    check('Task 1 of 2' in part.inner_text('#proto-task'), 'the participant task strip did not start')
+    part.click('#proto-exit'); part.wait_for_timeout(200)
+    check(part.is_visible('#proto-exit-dialog'), 'Exit did not open the confirm dialog during a task')
+    part.click('#proto-keep'); part.wait_for_timeout(150)
     frame = [f for f in part.frames if f != part.main_frame][0]
+    frame.evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))")
+    part.wait_for_timeout(300)
+    check(part.evaluate("document.body.classList.contains('proto')"), 'Esc in the frame exited the prototype during a task')
     frame.locator('.screen.active button', has_text='Sign in').first.click(); part.wait_for_timeout(800)
     check('Task complete' in part.inner_text('#proto-task'), 'the participant did not complete the task')
     check('Task complete' in mod.inner_text('#mod-status'), 'the moderator did not detect success')
@@ -954,10 +959,22 @@ def runner_checks(browser, root):
         mod.click('#mod-save')
     check(dl.value.suggested_filename.startswith('results-'), 'Save did not download the aggregate JSON')
     saved = mod.evaluate("JSON.parse(localStorage.getItem('design-kit.session.last'))")
-    check(saved.get('state') == 'complete' and saved.get('sessionId', '').startswith('s_') and saved['tasks'][0]['outcome'] == 'pass',
-          'the saved session is not complete/aggregate')
-    mod.close(); part.wait_for_timeout(1600)
-    check('Waiting for moderator' in part.inner_text('#proto-task'), 'closing the moderator did not show Waiting for moderator')
+    check(saved.get('state') == 'incomplete' and saved.get('sessionId', '').startswith('s_') and len(saved['tasks']) == 1,
+          'Save did not store the first task as incomplete')
+    # A second task in the same participant session appends, it does not replace or create P2.
+    mod.select_option('#mod-task', '1'); mod.click('#mod-start'); part.wait_for_timeout(700)
+    check('Task 2 of 2' in part.inner_text('#proto-task'), 'the second task did not start')
+    frame.locator('.screen.active button', has_text='Sign in').first.click(); part.wait_for_timeout(700)
+    mod.click('[data-outcome=help]'); mod.click('[data-seq="4"]')
+    mod.click('#mod-save'); mod.wait_for_timeout(1200)
+    mod.click('#mod-end'); mod.wait_for_timeout(1200)
+    saved = mod.evaluate("JSON.parse(localStorage.getItem('design-kit.session.last'))")
+    check(saved.get('state') == 'complete' and len(saved['tasks']) == 2 and saved['tasks'][0]['id'] == 'T1' and saved['tasks'][1]['id'] == 'T2',
+          'the session did not keep both tasks or did not complete at End')
+    check(saved.get('participant') == 'P1', 'the participant id changed between tasks')
+    if not part.is_closed():
+        mod.close(); part.wait_for_timeout(1600)
+        check('Waiting for moderator' in part.inner_text('#proto-task'), 'closing the moderator did not show Waiting for moderator')
     ctx.close()
 
 
