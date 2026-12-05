@@ -978,6 +978,165 @@ def runner_checks(browser, root):
     ctx.close()
 
 
+def embedded_tasks_check(browser, root):
+    """3.3: mock.html carries usability tasks inline so file:// can run a session."""
+    def check(cond, what):
+        if not cond:
+            fail(f'embedded tasks: {what}')
+    ctx = browser.new_context(viewport={'width': 1440, 'height': 900})
+    pg = ctx.new_page(); pg.route('https://**', block_cdn); pg.on('pageerror', lambda e: fail(f'embedded tasks JS: {e}'))
+    pg.goto(root.resolve().as_uri() + '/mock.html', wait_until='domcontentloaded', timeout=60000); pg.wait_for_timeout(2000)
+    count = pg.evaluate("""(() => {
+      const el = document.getElementById('dk-usability-tasks');
+      if (!el) return -1;
+      try { const d = JSON.parse(el.textContent); return (d.tasks || d || []).length; } catch { return -2; }
+    })()""")
+    check(count >= 5, 'mock.html has no embedded #dk-usability-tasks block with the 5 tasks')
+    with pg.expect_popup() as pop:
+        pg.click('#run-session')
+    mod = pop.value; mod.route('https://**', block_cdn); mod.on('pageerror', lambda e: fail(f'embedded tasks moderator JS: {e}'))
+    mod.wait_for_timeout(1600)
+    n = mod.eval_on_selector_all('#mod-task option', 'els => els.length')
+    check(n >= 5, 'the moderator did not read the embedded tasks on file://')
+    ctx.close()
+
+
+def usability_server_checks(browser, root):
+    """3.3 T4 server mode: Start -> Save (incomplete) -> pagehide alias -> resume GET -> End.
+    The final PUT must use the latest revision so the server record becomes complete."""
+    serve = root / '_tools' / 'serve.py'
+    if not serve.exists():
+        print('skip usability server test: _tools/serve.py is missing')
+        return
+
+    def check(cond, what):
+        if not cond:
+            fail(f'usability server: {what}')
+
+    tmp = Path(tempfile.mkdtemp(prefix='dk33-usability-'))
+    project = tmp / 'project'
+    shutil.copytree(root, project)
+    sock = socket.socket(); sock.bind(('127.0.0.1', 0)); port = sock.getsockname()[1]; sock.close()
+    base = f'http://127.0.0.1:{port}'
+    proc = subprocess.Popen([sys.executable, str(project / '_tools' / 'serve.py'), '--port', str(port), '--root', str(project)],
+                            cwd=str(project), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    ctx = None
+    try:
+        ready = False
+        for _ in range(100):
+            try:
+                with urllib.request.urlopen(base + '/_feedback/ping', timeout=1) as r:
+                    if json.load(r).get('ok'):
+                        ready = True; break
+            except Exception:
+                time.sleep(0.1)
+        check(ready, 'serve.py did not answer /_feedback/ping')
+        if not ready:
+            return
+
+        def read_sessions():
+            folder = project / 'usability'
+            if not folder.exists():
+                return None
+            files = sorted(folder.glob('*.json'))
+            if not files:
+                return None
+            try:
+                return json.loads(files[-1].read_text())
+            except Exception:
+                return None
+
+        def wait_sessions(pred, timeout=12):
+            end = time.time() + timeout
+            while time.time() < end:
+                doc = read_sessions()
+                if doc and doc.get('sessions') and pred(doc):
+                    return doc
+                time.sleep(0.2)
+            return None
+
+        ctx = browser.new_context(viewport={'width': 1440, 'height': 900})
+        ctx.add_init_script("window.DESIGN_KIT_TASKS = {tasks:[{id:'T1',title:'Find the pending order',scenario:'Check what is waiting.',start:'login',success:{screen:'po-list'}}]}")
+        pg = ctx.new_page(); pg.route('https://**', block_cdn); pg.on('pageerror', lambda e: fail(f'usability server JS: {e}'))
+        pg.goto(base + '/mock.html', wait_until='domcontentloaded', timeout=60000); pg.wait_for_timeout(2000)
+        with pg.expect_popup() as pop:
+            pg.click('#run-session')
+        mod = pop.value; mod.route('https://**', block_cdn); mod.on('pageerror', lambda e: fail(f'usability moderator JS: {e}'))
+        mod.wait_for_timeout(1500)
+        with mod.expect_popup() as pop2:
+            mod.click('#mod-open')
+        part = pop2.value; part.route('https://**', block_cdn); part.on('pageerror', lambda e: fail(f'usability participant JS: {e}'))
+        part.wait_for_selector('body', timeout=15000); part.wait_for_timeout(1500)
+        mod.click('#mod-start'); part.wait_for_timeout(800)
+
+        frame = [f for f in part.frames if f != part.main_frame][0]
+        frame.locator('.screen.active button', has_text='Sign in').first.click()
+        try:
+            mod.wait_for_function("document.querySelector('#mod-status').textContent.includes('Task complete')", timeout=8000)
+        except Exception:
+            pass
+        check('Task complete' in mod.inner_text('#mod-status'), 'the moderator did not see the task succeed over http')
+
+        mod.click('[data-outcome=pass]'); mod.click('[data-seq="6"]')
+        with mod.expect_download():
+            mod.click('#mod-save')
+        doc = wait_sessions(lambda d: len(d['sessions'][0].get('tasks', [])) == 1)
+        check(doc is not None, 'Save did not write the task to the server')
+        if doc is None:
+            return
+        # The file is written before the page parses the PUT response; wait for the page to adopt
+        # the new revision so the pagehide beacon below carries it (the real race the app must survive).
+        try:
+            mod.wait_for_function("document.querySelector('#mod-status').textContent.includes('Task saved')", timeout=8000)
+        except Exception:
+            pass
+        check('Task saved' in mod.inner_text('#mod-status'), 'the moderator did not report a successful server save')
+        saved = doc['sessions'][0]
+        check(saved.get('state') == 'incomplete', 'Save did not leave the server record incomplete')
+        check(saved.get('sessionId', '').startswith('s_'), 'the server record has no session id')
+        rev_saved = saved.get('revision', 0)
+
+        # pagehide uses the POST alias (sendBeacon); the record keeps the latest revision.
+        mod.evaluate("window.dispatchEvent(new Event('pagehide'))")
+        doc = wait_sessions(lambda d: d['sessions'][0].get('revision', 0) > rev_saved)
+        check(doc is not None, 'pagehide did not send the session to the server (POST alias)')
+        if doc is None:
+            return
+        beacon = doc['sessions'][0]
+        check(beacon.get('state') == 'incomplete' and len(beacon.get('tasks', [])) == 1,
+              'the pagehide update lost the task or changed the state')
+        rev_beacon = beacon.get('revision', 0)
+
+        # A moderator reload resumes from GET and keeps the revision.
+        mod.reload(wait_until='domcontentloaded'); mod.wait_for_timeout(1600)
+        try:
+            mod.wait_for_function("document.querySelector('#mod-status').textContent.includes('Resumed')", timeout=8000)
+        except Exception:
+            pass
+        check('Resumed' in mod.inner_text('#mod-status'), 'a moderator reload did not resume the server session (GET)')
+
+        with mod.expect_download():
+            mod.click('#mod-end')
+        doc = wait_sessions(lambda d: d['sessions'][0].get('state') == 'complete')
+        check(doc is not None, 'End did not put a complete session on the server')
+        if doc is None:
+            return
+        done = doc['sessions'][0]
+        check(done.get('revision', 0) > rev_beacon, 'End reused an old revision instead of the latest one')
+        check(len(done.get('tasks', [])) == 1 and done['tasks'][0].get('outcome') == 'pass'
+              and done['tasks'][0].get('seq') == 6, 'the completed server record lost the saved task')
+        check('Session complete' in mod.inner_text('#mod-status'), 'the moderator did not report the completed session')
+    finally:
+        if ctx is not None:
+            ctx.close()
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main():
     try:
         from playwright.sync_api import sync_playwright
@@ -1068,6 +1227,8 @@ def main():
         browser = p.chromium.launch()
         prototype_checks(browser, PROJECTS['example'])
         runner_checks(browser, PROJECTS['example'])
+        embedded_tasks_check(browser, PROJECTS['example'])
+        usability_server_checks(browser, PROJECTS['example'])
         browser.close()
 
     print(f'\n{len(failures)} failure(s)')

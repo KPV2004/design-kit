@@ -992,6 +992,72 @@
         device: protoDevice, viewport: { w: window.innerWidth, h: window.innerHeight }, tasks: [], notes: '',
       };
     }
+    async function ensureRemoteSession() {
+      if (location.protocol === 'file:') return false;
+      if (modCreating) { try { await modCreating; } catch {} }
+      if (modRemote) return true;
+      if (!modSession) return false;
+      modCreating = (async () => {
+        try {
+          const r = await fetch('/_usability/sessions', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(Object.assign({}, modSession, { revision: 0, state: 'started' })),
+          });
+          if (r.ok) {
+            const d = await r.json();
+            modRemote = { sessionId: d.sessionId, revision: d.revision || 0 };
+            modSession.sessionId = d.sessionId; modSession.revision = d.revision || 0;
+            return true;
+          }
+          if (r.status === 409) {
+            // The create may have succeeded earlier while its response was lost: adopt that record.
+            const g = await fetch('/_usability/sessions/' + modSession.date + '/' + modSession.sessionId, { cache: 'no-store' });
+            if (g.ok) {
+              const rec = await g.json();
+              modRemote = { sessionId: rec.sessionId, revision: rec.revision || 0 };
+              modSession.sessionId = rec.sessionId; modSession.revision = rec.revision || 0;
+              return true;
+            }
+          }
+        } catch {}
+        return false;
+      })().finally(() => { modCreating = null; });
+      try { return await modCreating; } catch { return false; }
+    }
+    /** PUT with the latest revision: one 409 retry after adopting the server's revision. */
+    async function modPutSession(session, state) {
+      let revision = modRemote ? modRemote.revision : (session.revision || 0);
+      for (let attempt = 0; attempt < 3; attempt++) {
+        let r;
+        try {
+          r = await fetch('/_usability/sessions/' + session.date + '/' + session.sessionId, {
+            method: 'PUT', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(Object.assign({}, session, { revision, state })),
+          });
+        } catch {
+          if (attempt < 2) { await new Promise(done => setTimeout(done, 300 * (attempt + 1))); continue; }
+          return { ok: false, error: 'network' };
+        }
+        if (r.ok) {
+          const d = await r.json().catch(() => ({}));
+          const next = Number.isInteger(d.revision) ? d.revision : revision + 1;
+          revision = next;
+          if (modRemote) modRemote.revision = next;
+          session.revision = next;
+          return { ok: true, revision: next };
+        }
+        let body = {};
+        try { body = await r.json(); } catch {}
+        if (r.status === 409 && body.error === 'stale_revision' && Number.isInteger(body.revision) && body.revision !== revision) {
+          revision = body.revision;
+          if (modRemote) modRemote.revision = revision;
+          session.revision = revision;
+          continue;
+        }
+        return { ok: false, status: r.status, error: body.error || ('http_' + r.status) };
+      }
+      return { ok: false, error: 'stale_revision' };
+    }
     async function modSave() {
       if (!modTask) { modStatus('Start a task first.'); return; }
       if (!modOutcome || !modSeq) { modStatus('Choose an outcome and a SEQ score first.'); return; }
@@ -1019,16 +1085,18 @@
         const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'results-' + session.date + '.json'; a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 1000);
       } catch {}
-      if (location.protocol !== 'file:' && modRemote) {
-        try {
-          const r = await fetch('/_usability/sessions/' + session.date + '/' + session.sessionId, {
-            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(session),
-          });
-          if (r.ok) { const d = await r.json(); modRemote.revision = d.revision; modStatus('Task saved.'); }
-          else modStatus('Saved locally; the server did not accept it.');
-        } catch { modStatus('Saved locally; the server was not reachable.'); }
-      } else modStatus('Session saved locally and downloaded.');
-      modStatus((location.protocol !== 'file:' && modRemote ? 'Task saved' : 'Task saved locally') + ' · ' + modOutcome + ' · SEQ ' + modSeq + ' · ' + Math.round(durationMs / 1000) + 's');
+      let serverNote = '';
+      if (location.protocol !== 'file:') {
+        const remote = await ensureRemoteSession();
+        if (remote) {
+          const res = await modPutSession(session, 'incomplete');
+          serverNote = res.ok ? 'Task saved'
+            : 'Saved locally; the server save failed (' + (res.error || res.status) + '). Press Save again to retry';
+        } else {
+          serverNote = 'Saved locally; the server is not reachable. Press Save again to retry';
+        }
+      } else serverNote = 'Task saved locally';
+      modStatus(serverNote + ' · ' + modOutcome + ' · SEQ ' + modSeq + ' · ' + Math.round(durationMs / 1000) + 's');
     }
     function initModerator() {
       document.body.classList.add('moderator');
@@ -1071,12 +1139,7 @@
           modSession = newOfflineSession();
           modRemote = null;
           try { sessionStorage.setItem('design-kit.moderator.active', JSON.stringify({ date: modSession.date, sessionId: modSession.sessionId })); } catch {}
-          if (location.protocol !== 'file:') {
-            modCreating = fetch('/_usability/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(modSession) })
-              .then(async r => {
-                if (r.ok) { const d = await r.json(); modRemote = { sessionId: d.sessionId, revision: d.revision || 0 }; modSession.sessionId = d.sessionId; modSession.revision = d.revision || 0; modSession.state = 'started'; }
-              }).catch(() => {}).finally(() => { modCreating = null; });
-          }
+          if (location.protocol !== 'file:') ensureRemoteSession();
         }
         modPaintMetrics();
         if ($('mod-scenario')) $('mod-scenario').textContent = modTask.scenario || '';
@@ -1099,17 +1162,25 @@
         if (modSaving) { try { await modSaving; } catch {} }
         if (!modSession) { modParticipant?.close(); modStatus('No session to end.'); return; }
         const allDone = modSession.tasks.length > 0 && modSession.tasks.every(t => t.outcome && t.seq);
-        modSession.state = allDone && !runnerActive() ? 'complete' : 'incomplete';
+        const nextState = allDone && !runnerActive() ? 'complete' : 'incomplete';
         modSession.endedAt = new Date().toISOString();
-        if (modCreating) { try { await modCreating; } catch {} }
-        if (modRemote) {
-          try {
-            const r = await fetch('/_usability/sessions/' + modSession.date + '/' + modSession.sessionId, {
-              method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(modSession),
-            });
-            if (r.ok) { const d = await r.json(); modRemote.revision = d.revision; }
-          } catch {}
+        if (location.protocol !== 'file:') {
+          const remote = await ensureRemoteSession();
+          if (!remote) {
+            modSession.state = 'incomplete';
+            modStatus('End failed: the server has no session for this run. The session stays incomplete — press End session to retry.');
+            try { localStorage.setItem('design-kit.session.last', JSON.stringify(modSession)); } catch {}
+            return;
+          }
+          const res = await modPutSession(modSession, nextState);
+          if (!res.ok) {
+            modSession.state = 'incomplete';
+            modStatus('End failed: the server did not accept the final save (' + (res.error || res.status) + '). The session stays incomplete — press End session to retry.');
+            try { localStorage.setItem('design-kit.session.last', JSON.stringify(modSession)); } catch {}
+            return;
+          }
         }
+        modSession.state = nextState;
         try {
           const aggregate = { version: 1, date: modSession.date, sessions: [modSession] };
           const blob = new Blob([JSON.stringify(aggregate, null, 2)], { type: 'application/json' });

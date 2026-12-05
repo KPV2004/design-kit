@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Usability session end (3.3):** in server mode **End session** now writes the final record with the latest `revision` (Save → End no longer answers 409 and leaves the server record `incomplete`). A stale revision retries once with the server's revision, a failed final save keeps the session `incomplete` and shows a retry message instead of reporting success, and Start recovers a session whose create response was lost.
+- **Procura example touch targets (3.3):** filter chips, pagination, tabs, icon buttons, form actions and checkbox rows are at least 44×44 at ≤700px without changing desktop spacing; breadcrumbs, checkbox rows, cards and table rows show a visible focus ring. The example now reports 0 A2/A3 warnings.
+
+### Added
+- **Usability runner tests (3.3):** the browser suite also covers embedded tasks on `file://`, the `pagehide` POST alias, moderator resume via GET, and Start → Save → End against `serve.py`.
+
 ## 3.2.0 — 2026-12-05
 ### Added
 - **Shared review panel (F1):** cards show author, `createdAt` time, status (open/answered/done; answered filters as Open) and replies; the first comment asks the reviewer name inline (no prompt); a new comment is a draft until **Add comment**; delete and import confirm inline; the mode badge shows Shared / This browser only / Save failed with Retry; Import writes only comments that are still browser-only; 3.1 browser comments migrate automatically.

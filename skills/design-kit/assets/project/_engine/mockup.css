@@ -388,3 +388,20 @@ body.moderator #moderator { display:block; }
 .proto-dialog-actions { display:flex; flex-wrap:wrap; gap:8px; justify-content:flex-end; }
 .proto-dialog-actions button { min-height:44px; padding:0 12px; border:1px solid #cbd5e1; border-radius:6px; background:#fff; font:600 12px/1.4 system-ui, sans-serif; cursor:pointer; }
 #proto-end { background:#b91c1c; border-color:#b91c1c; color:#fff; }
+
+/* ---- 3.3 mobile touch targets and visible focus (A2/A3) ---- */
+/* Only the narrow layout changes; desktop keeps the 40px rhythm. */
+@media (max-width:700px) {
+  .mk-btn { min-height:2.75rem; }
+  .mk-btn-sm { min-height:2.75rem; }
+  .mk-btn-icon { width:2.75rem; }
+  .mk-chip { min-height:2.75rem; min-width:2.75rem; }
+  .mk-tab { min-height:2.75rem; }
+  .mk-page { min-width:2.75rem; height:2.75rem; }
+  .mk-check, .mk-radio { min-height:2.75rem; }
+}
+.mk-btn-icon:focus-visible, .mk-chip:focus-visible, .mk-tab:focus-visible, .mk-page:focus-visible,
+.mk-breadcrumb a:focus-visible, .mk-check:focus-visible, .mk-check input:focus-visible,
+.mk-card:focus-visible, .mk-table tr[data-goto]:focus-visible { outline:2px solid rgb(var(--c-focus-ring)); outline-offset:2px; }
+.mk-table tr[data-goto]:focus-visible { outline-offset:-2px; }
+
