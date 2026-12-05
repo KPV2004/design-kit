@@ -1,7 +1,6 @@
 # Changelog
 
-## Unreleased
-
+## 3.3.0 — 2026-12-05
 ### Fixed
 - **Usability session end (3.3):** in server mode **End session** now writes the final record with the latest `revision` (Save → End no longer answers 409 and leaves the server record `incomplete`). A stale revision retries once with the server's revision, a failed final save keeps the session `incomplete` and shows a retry message instead of reporting success, and Start recovers a session whose create response was lost.
 - **Procura example touch targets (3.3):** filter chips, pagination, tabs, icon buttons, form actions and checkbox rows are at least 44×44 at ≤700px without changing desktop spacing; breadcrumbs, checkbox rows, cards and table rows show a visible focus ring. The example now reports 0 A2/A3 warnings.
