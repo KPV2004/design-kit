@@ -4,3 +4,12 @@ __pycache__/
 .DS_Store
 node_modules/
 test-output/
+
+# design-kit 3.2 — shared review state is local by default (feedback/<page>.json, temp and lock files)
+**/feedback/*.json
+**/feedback/*.tmp
+**/feedback/.*.lock
+
+# design-kit 3.2 — version snapshots are build output (versions/<ver>/ PNGs + boxes.json)
+**/versions/
+**/feedback/*.bad-*

@@ -218,7 +218,7 @@ Each design is a self-contained folder:
 ├── wireframes.html    every screen, low-fi — open in a browser
 ├── mock.html          hi-fi clickable mock with a theme picker — open in a browser
 ├── _engine/           shared viewer code (toolbar, zoom, comments, device frames)
-├── _tools/            verify.py · sync_diagrams.py · export_tokens.py
+├── _tools/            verify.py · sync_diagrams.py · export_tokens.py · serve.py · snapshot.py · export_react.py
 ├── tokens/            tokens.css (incl. dark) · tailwind.config.js · tokens.json (incl. platform mapping, e.g. Flutter constants)
 └── feedback/          exported review comments
 ```
@@ -265,6 +265,41 @@ Open `wireframes.html` or `mock.html` from inside the folder — they need `_eng
 
 Claude finds each component by its id, `data-*` attributes or classes and label, applies the change to every affected file, answers the questions, and reports item by item. If a component was renamed or removed, the comment is kept and marked *Can't find this component* instead of being dropped. Comments from older versions, pinned by position, still load and show as a small dot. Comments are stored in your browser per file — export before moving or renaming the folder.
 
+## Collaborate, compare and hand off
+
+Three optional tools work on the same project folder. They use the Python standard library; Playwright is optional and only the snapshot needs it. All three are also in every project's `_tools/` after an update.
+
+### Shared review (3.2)
+
+Comments normally live in this browser. To let more than one person see them, serve the folder:
+
+```bash
+python3 _tools/serve.py            # http://127.0.0.1:8932
+python3 _tools/serve.py --port 8940 --root .
+```
+
+Open `wireframes.html` or `mock.html` **from that address** (not `file://`). The mode badge reads `Shared · feedback/mock.json`, comments are saved to `feedback/<page>.json`, and every other page polling the same server sees them. The server binds `127.0.0.1` only and has no sign-in. `file://`, a missing server or claude.ai falls back to the 3.1 browser-only mode (`This browser only`) without losing local comments; **Import browser comments** copies them into the shared file. A save carries a revision: if another tab saved first, the page merges and retries, and a stale write gets 409 instead of overwriting. A file the server cannot read is copied to `<page>.json.bad-<timestamp>` before a save may replace it.
+
+### Compare versions (3.2)
+
+Capture every screen per design version (needs Playwright once):
+
+```bash
+pip install playwright && playwright install chromium   # once per machine
+python3 _tools/snapshot.py                # version from design.md, e.g. 1.2
+python3 _tools/snapshot.py --version 1.3 --page mock --screen po-list
+```
+
+This writes `versions/<ver>/wireframes|mock/<screen>-<device>.png` plus `boxes.json`, and the `versions/index.js` + `<ver>/boxes.js` files the compare page reads. Open `compare.html` from the folder (it works on `file://`): pick A and B, a page, a screen and a device, then compare side by side or with the slider. Outlines mark added, removed, moved (over 8 px) and resized (over 4 px) components; the Changes list names each one. Missing previews, a single version or a page without captures each show what to run next, and images still compare when boxes are missing.
+
+### React starter (3.2)
+
+```bash
+python3 _tools/export_react.py            # → export/react/
+```
+
+It reads `mock.html` and the component mapping in design.md §5.1: rows whose class set matches a design component become that project component with its `Source` import; rows marked TBD become a generated component that keeps the mock markup with a restyle TODO. It also writes `tokens/` from `export_tokens.py`, `manifest.json` and a README for Vite and Next.js. Output is a **starting point**, not production code: no data fetching, engine interactions become `TODO(engine)` comments, `data-state` becomes a `state` prop with only the first state as markup, and accessibility needs a review. CI checks the files structurally with Python, so Node is not required.
+
 ## Repository layout
 
 ```
@@ -276,7 +311,7 @@ skills/design-kit/   the skill (this is what gets installed)
   SKILL.md               workflow instructions for Claude
   references/            color, icons, enterprise/web/mobile patterns, dev diagrams, accessibility
   assets/project/        the project template (content files + _engine/)
-  scripts/               verify.py, sync_diagrams.py, export_tokens.py
+  scripts/               verify.py, sync_diagrams.py, export_tokens.py, serve.py, snapshot.py, export_react.py
 examples/procura-design/ a full design project made with the skill — test fixture and the docs site's live demo
 tests/                   unit tests (scripts) and browser tests (engines, contrast in every theme)
 tools/

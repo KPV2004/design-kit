@@ -82,7 +82,9 @@
     <div id="sg-warn" class="canvas-warn hidden" role="status"></div>
     <aside id="s-comments-panel" class="rv-panel" aria-label="Comments">
     <div class="rv-panel-head">
-      <div class="rv-panel-title"><h2>Comments</h2><span id="s-count" class="rv-count"></span></div>
+      <div class="rv-panel-title"><h2>Comments</h2><span id="s-count" class="rv-count" aria-live="polite"></span></div>
+      <div class="rv-mode-row"><p class="rv-mode" data-feedback-mode data-mode="local" aria-live="polite">This browser only</p><button type="button" class="rv-retry hidden" data-feedback-retry>Retry</button></div>
+      <p class="rv-identity hidden" id="s-identity"></p>
       <div class="c-filters" role="group" aria-label="Comment filter">
         <button type="button" data-cf="open" aria-pressed="true">Open</button>
         <button type="button" data-cf="done" aria-pressed="false">Done</button>
@@ -94,6 +96,11 @@
       <p class="rv-help">Comment mode: click a component to add a comment · Tab to pick with the keyboard</p>
     </div>
     <div id="s-comments" class="rv-list"></div>
+    <div class="rv-foot">
+      <button type="button" id="s-import" class="rv-import hidden" data-feedback-import>Import browser comments (0)</button>
+      <div id="s-import-confirm" class="c-import-confirm hidden"></div>
+      <p id="s-foot-status" class="rv-foot-status hidden" role="status"></p>
+    </div>
   </aside>
   </div>
 </div>
@@ -266,22 +273,29 @@
       const next = dir > 0 ? STEPS.find(s => s > zm.z + 0.001) : [...STEPS].reverse().find(s => s < zm.z - 0.001);
       if (next) zm.set(next); };
 
-    /* ---------- 4. Feedback storage ---------- */
+    /* ---------- 4. Feedback storage (3.2 shared/local via feedback.js) ---------- */
     const STORE = 'wf-feedback:' + location.pathname;
-    let comments = [];
-    try { comments = JSON.parse(localStorage.getItem(STORE) || '[]'); } catch { $('c-warn').classList.remove('hidden'); }
+    const FB = window.DesignKitFeedback;
+    let comments = FB ? FB.init({ page: 'wireframes', storeKey: STORE, onChange: () => { if (typeof refreshComments === 'function') refreshComments(false); } }) : [];
+    if (!FB) {
+      try { comments = JSON.parse(localStorage.getItem(STORE) || '[]'); } catch { $('c-warn').classList.remove('hidden'); }
+    }
+    const statusOf = c => FB ? FB.statusOf(c) : (c.status || (c.done ? 'done' : 'open'));
     function save() {
-      try { localStorage.setItem(STORE, JSON.stringify(comments)); } catch { $('c-warn').classList.remove('hidden'); }
-      const open = comments.filter(c => !c.done).length;
+      if (FB) FB.save();
+      else { try { localStorage.setItem(STORE, JSON.stringify(comments)); } catch { $('c-warn').classList.remove('hidden'); } }
+      const open = comments.filter(c => !c.deleted && statusOf(c) !== 'done').length;
       $('c-count').textContent = open;
       const m = $('c-count-m');
       if (m) m.textContent = open;
     }
     const keyOf = () => current ? 'screen:' + current : currentDiagram != null ? 'diagram:' + diagrams[currentDiagram].title : null;
     let commentFilter = 'open';
+    let draft = null, identityEdit = false, footTimer = 0;
+    let replyOpen = new Set(), replyError = new Map(), replyDrafts = new Map(), expandedReplies = new Set(), confirmDelete = new Set();
     const listFor = key => comments.filter(c => c.key === key);
-    const shownFor = list => list.filter(c => commentFilter === 'all' ? true : commentFilter === 'done' ? c.done : !c.done);
-    const TYPES = ['Fix', 'Question', 'Add'];
+    const shownFor = list => list.filter(c => !c.deleted && (commentFilter === 'all' ? true : commentFilter === 'done' ? statusOf(c) === 'done' : statusOf(c) !== 'done'));
+    const TYPES = ['Fix', 'Question', 'Add', 'Remove'];
     const esc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
     // Comment ids go into selectors; only the generated shape is allowed, never raw user data.
     const SAFE_ID = /^[A-Za-z0-9_-]+$/;
@@ -471,12 +485,7 @@
       };
     }
 
-    function newComment(extra) {
-      const key = keyOf(); if (!key) return;
-      const c = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), key, type: 'Fix', text: '', done: false, at: new Date().toISOString(), ...extra };
-      comments.push(c); selectedIds = new Set([c.id]); save(); refreshComments();
-      setTimeout(() => cardFor(c.id)?.querySelector('textarea')?.focus(), 0);
-    }
+    function newComment(extra) { startDraft(extra); }
     function nearText(el) {
       let s = (el.innerText || '').replace(/\s+/g, ' ').trim();
       if (!s) { let p = el; while (p && !s) { p = p.parentElement; s = (p?.querySelector('.wf-label')?.innerText || '').trim(); if (p?.matches?.(FRAMES)) break; } }
@@ -488,25 +497,91 @@
       const mon = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getMonth()];
       return `${d.getDate()} ${mon} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
     };
+    const fmtTitle = iso => {
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return '';
+      const mon = ['January','February','March','April','May','June','July','August','September','October','November','December'][d.getMonth()];
+      return `${d.getDate()} ${mon} ${d.getFullYear()}, ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
+    };
+    const statusLabel = st => st === 'done' ? 'Done' : st === 'answered' ? 'Answered' : 'Open';
+    const startDraft = extra => {
+      const key = keyOf(); if (!key) return;
+      const sameScreen = draft && draft.key === key;
+      const sameComponent = sameScreen && draft.component?.selector === extra.component?.selector &&
+        (draft.component?.id || null) === (extra.component?.id || null);
+      const sameFrame = draft && draft.frameIndex === extra.frameIndex;
+      if (sameComponent && sameFrame) {
+        setTimeout(() => (document.querySelector('[data-draft=name]') || document.querySelector('[data-draft] textarea'))?.focus(), 0);
+        return;
+      }
+      if (draft && draft.text.trim()) {
+        draft.error = 'Add or cancel this comment first.';
+        refreshComments();
+        return;
+      }
+      draft = { key, type: 'Fix', text: '', ...extra, error: '' };
+      refreshComments();
+      setTimeout(() => (document.querySelector('[data-draft=name]') || document.querySelector('[data-draft] textarea'))?.focus(), 0);
+    };
     function commentHTML(c, n) {
       const where = c.component
         ? (c.frame ? `${c.frame} · near "${c.near || '-'}"` : 'Whole page')
         : (current ? 'No component · old pin position' : 'Whole page');
       const missing = Boolean(c.component) && c.missing === true;
       const chip = c.component ? componentChip(c.component) : '';
-      return `<div class="c-item border rounded p-2 space-y-1 ${selectedIds.has(c.id) ? 'sel' : ''} ${missing ? 'lost' : ''} ${c.done ? 'done' : ''}" data-cid="${c.id}">
-        <div class="flex items-center gap-2 text-xs"><span class="pin-tag ${c.done ? 'done' : ''}">${n}</span>
-          <span class="text-slate-500 truncate" title="${esc(where)}">${esc(where)}</span>
-          <time class="ml-auto text-slate-400" datetime="${esc(c.at || '')}">${esc(fmtAt(c.at))}</time>
-          <button class="text-slate-500 underline" data-c="open">Open</button>
-          <button class="text-slate-500 underline" data-c="copy">Copy text</button>
-          <button class="text-slate-400 hover:text-red-600" data-c="del" aria-label="Delete comment">✕</button></div>
+      const st = statusOf(c);
+      const created = c.createdAt || c.at;
+      const repliesAll = c.replies || [];
+      const showReplies = expandedReplies.has(c.id) ? repliesAll : repliesAll.slice(-2);
+      const replies = showReplies.map(r => `<li class="c-reply-item"><b>${esc(r.author)}</b> <time datetime="${esc(r.at || '')}" title="${esc(fmtTitle(r.at))}">${esc(fmtAt(r.at))}</time><p>${esc(r.text)}</p></li>`).join('');
+      const more = repliesAll.length > 2 && !expandedReplies.has(c.id);
+      const nameField = FB && !FB.hasReviewer()
+        ? `<label class="c-name" for="reply-name-${esc(c.id)}"><span>Your name</span><input id="reply-name-${esc(c.id)}" data-c="name" autocomplete="name" maxlength="60"><small>Shown on your comments. Leave empty for Reviewer.</small></label>` : '';
+      const composer = replyOpen.has(c.id) ? `<div class="c-reply-box">
+          ${nameField}
+          <textarea data-c="reply" rows="2" maxlength="4000" aria-describedby="reply-err-${esc(c.id)}" aria-invalid="${replyError.get(c.id) ? 'true' : 'false'}" placeholder="Write a reply">${esc(replyDrafts.get(c.id) || '')}</textarea>
+          <p class="c-error" id="reply-err-${esc(c.id)}" ${replyError.get(c.id) ? '' : 'hidden'}>${esc(replyError.get(c.id) || '')}</p>
+          <div class="c-actions"><button type="button" class="c-btn c-btn-primary" data-c="reply-post">Post reply</button><button type="button" class="c-btn" data-c="reply-cancel">Cancel</button></div>
+        </div>` : '';
+      const del = confirmDelete.has(c.id)
+        ? `<span class="c-confirm">Delete this comment?</span><button type="button" class="c-danger" data-c="del-yes">Delete</button><button type="button" data-c="del-no">Cancel</button>`
+        : `<button type="button" class="c-danger" data-c="del">Delete</button>`;
+      return `<div class="c-item border rounded p-2 space-y-1 ${selectedIds.has(c.id) ? 'sel' : ''} ${missing ? 'lost' : ''} ${st === 'done' ? 'done' : ''}" data-cid="${esc(c.id)}" tabindex="0">
+        <div class="c-top"><span class="pin-tag ${st === 'done' ? 'done' : ''}">${n}</span>
+          <span class="c-tag ${esc(c.type.toLowerCase())}">${esc(c.type)}</span>
+          <span class="c-author" title="${esc(c.author || 'Reviewer')}">${esc(c.author || 'Reviewer')}</span>
+          <time class="ml-auto text-slate-400" datetime="${esc(created || '')}" title="${esc(fmtTitle(created))}">${esc(fmtAt(created))}</time></div>
+        <div class="c-where text-slate-500 truncate" title="${esc(where)}">${esc(where)}</div>
         ${chip ? `<span class="c-anchor" data-comp><b>${esc(c.component.classes?.length ? c.component.classes.join('.') : c.component.tag)}</b>${c.component.label ? ` · ${esc(c.component.label)}` : ''}${c.component.id ? ` <span class="c-id">#${esc(c.component.id)}</span>` : ''}</span>` : ''}
         ${missing ? `<p class="c-warn" role="status">⚠ <span><b>Can't find this component</b> — it may have been renamed or removed. The comment is kept.</span></p>` : ''}
-        <div class="flex items-center gap-2 text-xs">
-          <select data-c="type" class="border rounded px-1 py-0.5">${[...new Set([...TYPES, c.type])].map(t => `<option ${t === c.type ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>
-          <label class="flex items-center gap-1"><input type="checkbox" data-c="done" ${c.done ? 'checked' : ''}> Mark done</label></div>
-        <textarea data-c="text" rows="3" class="w-full border rounded p-1.5 text-sm" placeholder="What should change and how, e.g. move the button to the top right, add a phone field">${esc(c.text)}</textarea>
+        <textarea data-c="text" rows="2" maxlength="8000" placeholder="What should change and how, e.g. move the button to the top right, add a phone field">${esc(c.text)}</textarea>
+        ${replies ? `<ul class="c-replies">${replies}</ul>` : ''}
+        ${repliesAll.length > 2 ? (expandedReplies.has(c.id)
+          ? `<button type="button" class="c-more" data-c="less" aria-expanded="true">Show fewer</button>`
+          : `<button type="button" class="c-more" data-c="more" aria-expanded="false">Show all ${repliesAll.length} replies</button>`) : ''}
+        ${composer}
+        <div class="c-actions">
+          <span class="c-status ${st}">${statusLabel(st)}</span>
+          <select data-c="type" aria-label="Comment type">${[...new Set([...TYPES, c.type])].map(t => `<option ${t === c.type ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>
+          <button type="button" data-c="toggle-done">${st === 'done' ? 'Reopen' : 'Mark done'}</button>
+          ${repliesAll.length >= 50 ? '<button type="button" disabled title="Reply limit reached.">Reply</button>' : '<button type="button" data-c="reply">Reply</button>'}
+          <button type="button" data-c="copy">Copy text</button>
+          ${del}
+        </div>
+      </div>`;
+    }
+    function draftHTML() {
+      if (!draft) return '';
+      const chip = draft.component ? componentChip(draft.component) : '';
+      const nameField = FB && !FB.hasReviewer()
+        ? `<label class="c-name" for="draft-name"><span>Your name</span><input id="draft-name" data-draft="name" autocomplete="name" maxlength="60"><small>Shown on your comments. Leave empty for Reviewer.</small></label>` : '';
+      return `<div class="c-item c-draft" data-draft tabindex="-1">
+        <div class="c-top"><span class="c-status draft">Draft</span><span class="c-author">${esc(FB ? FB.reviewer() : 'Reviewer')}</span></div>
+        ${chip ? `<span class="c-anchor" data-comp><b>${esc(draft.component.classes?.length ? draft.component.classes.join('.') : draft.component.tag)}</b>${draft.component.label ? ` · ${esc(draft.component.label)}` : ''}</span>` : ''}
+        ${nameField}
+        <textarea data-draft="text" rows="2" maxlength="8000" aria-describedby="draft-error" aria-invalid="${draft.error ? 'true' : 'false'}" placeholder="What should change and how, e.g. move the button to the top right, add a phone field">${esc(draft.text)}</textarea>
+        <p class="c-error" id="draft-error" ${draft.error ? '' : 'hidden'}>${esc(draft.error || '')}</p>
+        <div class="c-actions"><button type="button" class="c-btn c-btn-primary" data-draft="add">Add comment</button><button type="button" class="c-btn" data-draft="cancel">Cancel</button></div>
       </div>`;
     }
     function highlight() {
@@ -528,12 +603,51 @@
       const open = document.body.classList.toggle('sheet-open');
       $('s-sheet-toggle').setAttribute('aria-pressed', String(open));
     };
-    function refreshComments() {
+    const footStatus = (msg) => {
+      const el = $('s-foot-status'); if (!el) return;
+      el.textContent = msg; el.classList.remove('hidden');
+      clearTimeout(footTimer); footTimer = setTimeout(() => el.classList.add('hidden'), 6000);
+    };
+    if ($('s-import')) $('s-import').onclick = () => {
+      if (!FB) return;
+      const n = FB.localOnlyCount(); if (!n) return;
+      const box = $('s-import-confirm');
+      box.innerHTML = `<p>Import ${n} comment${n === 1 ? '' : 's'}?</p>
+        <p>They are added to feedback/wireframes.json. Comments without an author show Reviewer. Comments with the same id are updated, not duplicated.</p>
+        <div class="c-actions"><button type="button" class="c-btn c-btn-primary" data-import-go>Import comments</button><button type="button" class="c-btn" data-import-cancel>Cancel</button></div>`;
+      box.classList.remove('hidden');
+      box.querySelector('[data-import-go]')?.focus();
+    };
+    document.addEventListener('click', async e => {
+      const go = e.target.closest('[data-import-go]');
+      if (go && FB) {
+        go.setAttribute('aria-busy', 'true');
+        const res = await FB.importLocal();
+        $('s-import-confirm').classList.add('hidden');
+        if (res.ok && res.count) footStatus(`${res.count} comment${res.count === 1 ? '' : 's'} imported.`);
+        else if (res.ok) footStatus('Nothing to import.');
+        else footStatus('Could not save. Try again.');
+        refreshComments();
+        return;
+      }
+      if (e.target.closest('[data-import-cancel]')) { $('s-import-confirm').classList.add('hidden'); return; }
+      if (e.target.closest('[data-identity-change]')) { identityEdit = true; refreshComments(); return; }
+      if (e.target.closest('[data-identity-save]') && FB) { FB.setReviewer($('s-name-edit')?.value || ''); identityEdit = false; refreshComments(); return; }
+      if (e.target.closest('[data-identity-cancel]')) { identityEdit = false; refreshComments(); }
+    });
+    function refreshComments(force = true) {
+      const active = document.activeElement;
+      // A poll must not rebuild the panel under someone typing: the draft map keeps the text,
+      // but focus/caret would be lost. Local actions pass force=true.
+      if (!force && active && active.closest('.rv-panel') && active.matches('textarea, input, select, [contenteditable="true"]')) return;
       const key = keyOf(); if (!key) return;
-      const all = listFor(key), list = shownFor(all), wrap = current ? $('s-comments') : $('dg-comments');
+      const all = listFor(key).filter(c => !c.deleted), list = shownFor(all), wrap = current ? $('s-comments') : $('dg-comments');
       if (current) all.forEach(c => { c.missing = componentMissing(c, framesInStage()[c.frameIndex]); });
-      wrap.innerHTML = list.length ? list.map(c => commentHTML(c, all.indexOf(c) + 1)).join('') : '<p class="text-slate-400 text-xs">No comments yet</p>';
-      const openN = all.filter(c => !c.done).length;
+      let html = list.length ? list.map(c => commentHTML(c, all.indexOf(c) + 1)).join('') : '';
+      if (!list.length) html += `<p class="c-empty">${all.length ? 'No comments match this filter.' : (FB && FB.loading ? 'Loading comments…' : 'No comments yet')}</p>`;
+      if (draft) html += draftHTML();
+      wrap.innerHTML = html;
+      const openN = all.filter(c => statusOf(c) !== 'done').length;
       const count = $('s-count');
       if (count) count.textContent = `${all.length} comment${all.length === 1 ? '' : 's'} · ${openN} open`;
       const missingN = current ? all.filter(c => c.missing).length : 0;
@@ -547,40 +661,112 @@
         warn.classList.toggle('hidden', missingN === 0);
         warn.textContent = missingN === 1 ? "⚠ 1 comment cannot find its component" : `⚠ ${missingN} comments cannot find their components`;
       }
+      renderIdentity();
       wrap.querySelectorAll('[data-cid]').forEach(el => {
         const c = comments.find(x => x.id === el.dataset.cid);
         el.addEventListener('mouseenter', () => { hoverIds = new Set([c.id]); highlight(); });
         el.addEventListener('mouseleave', () => { hoverIds = new Set(); highlight(); });
-        el.addEventListener('focusin', () => { selectedIds = new Set([c.id]); hoverIds = new Set([c.id]); highlight(); });
+        el.addEventListener('focusin', (ev) => {
+          if (ev.target.matches('button, input, select, textarea')) return;
+          selectedIds = new Set([c.id]); hoverIds = new Set([c.id]); highlight();
+        });
         el.addEventListener('focusout', () => { hoverIds = new Set(); highlight(); });
-        el.querySelector('[data-c=text]').oninput = e => { c.text = e.target.value; save(); };
-        el.querySelector('[data-c=type]').onchange = e => { c.type = e.target.value; save(); };
-        el.querySelector('[data-c=done]').onchange = e => { c.done = e.target.checked; save(); refreshComments(); };
-        el.querySelector('[data-c=del]').onclick = () => { comments = comments.filter(x => x.id !== c.id); selectedIds.delete(c.id); save(); refreshComments(); };
-        el.querySelector('[data-c=open]').onclick = () => {
-          selectedIds = new Set([c.id]); highlight();
-          [...document.querySelectorAll(MARKS)].find(m => (m.dataset.ids || '').split(',').includes(c.id))?.scrollIntoView({ block: 'center' });
-          cardFor(c.id)?.querySelector('textarea')?.focus();
+        el.addEventListener('keydown', ev => {
+          if (ev.key === 'Enter' && !ev.target.matches('textarea, input, select, button')) {
+            ev.preventDefault(); selectedIds = new Set([c.id]); highlight();
+          } else if (ev.key === ' ' && !ev.target.matches('textarea, input, select, button')) {
+            ev.preventDefault();
+          }
+        });
+        const ta = el.querySelector('[data-c=text]');
+        ta.oninput = () => {
+          if (!ta.value.trim()) return;
+          c.text = ta.value; if (FB) FB.touch(c); save();
+        };
+        ta.onblur = () => { if (!ta.value.trim()) ta.value = c.text; };
+        el.querySelector('[data-c=type]').onchange = e => { c.type = e.target.value; if (FB) FB.touch(c); save(); refreshComments(); };
+        el.querySelector('[data-c=toggle-done]').onclick = () => {
+          const next = statusOf(c) === 'done' ? ((c.replies || []).length ? 'answered' : 'open') : 'done';
+          if (FB) FB.setStatus(c, next); else { c.done = next === 'done'; c.status = next; }
+          save(); refreshComments();
+        };
+        const replyBtn = el.querySelector('[data-c=reply]');
+        if (replyBtn) replyBtn.onclick = () => { replyOpen.add(c.id); replyError.delete(c.id); refreshComments(); };
+        const cancelReply = el.querySelector('[data-c=reply-cancel]');
+        if (cancelReply) cancelReply.onclick = () => { replyOpen.delete(c.id); replyError.delete(c.id); replyDrafts.delete(c.id); refreshComments(); };
+        const replyBox = el.querySelector('[data-c=reply]');
+        if (replyBox) {
+          replyBox.oninput = () => replyDrafts.set(c.id, replyBox.value);
+          replyBox.onkeydown = ev => {
+            if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); el.querySelector('[data-c=reply-post]')?.click(); }
+            else if (ev.key === 'Escape') { ev.preventDefault(); replyOpen.delete(c.id); refreshComments(); }
+          };
+        }
+        const post = el.querySelector('[data-c=reply-post]');
+        if (post) post.onclick = () => {
+          const box = el.querySelector('[data-c=reply]');
+          if (!box.value.trim()) { replyError.set(c.id, 'Write a reply first.'); refreshComments(); el.querySelector('[data-c=reply]')?.focus(); return; }
+          const author = FB && !FB.hasReviewer() ? FB.setReviewer(el.querySelector('[data-c=name]')?.value || '') : undefined;
+          if (FB) FB.addReply(c, box.value, author); else { c.replies = c.replies || []; c.replies.push({ id: 'r-' + Date.now(), author: 'Reviewer', text: box.value, at: new Date().toISOString() }); }
+          replyOpen.delete(c.id); replyError.delete(c.id); replyDrafts.delete(c.id); save(); refreshComments();
+        };
+        const more = el.querySelector('[data-c=more]');
+        if (more) more.onclick = () => { expandedReplies.add(c.id); refreshComments(); };
+        const less = el.querySelector('[data-c=less]');
+        if (less) less.onclick = () => { expandedReplies.delete(c.id); refreshComments(); };
+        const delBtn = el.querySelector('[data-c=del]');
+        if (delBtn) delBtn.onclick = () => {
+          confirmDelete.add(c.id); refreshComments();
+          cardFor(c.id)?.querySelector('[data-c=del-yes]')?.focus();
+        };
+        const no = el.querySelector('[data-c=del-no]');
+        if (no) no.onclick = () => {
+          confirmDelete.delete(c.id); refreshComments();
+          cardFor(c.id)?.querySelector('[data-c=del]')?.focus();
+        };
+        const yes = el.querySelector('[data-c=del-yes]');
+        if (yes) yes.onclick = () => {
+          if (FB) FB.remove(c); else c.deleted = true;
+          confirmDelete.delete(c.id); selectedIds.delete(c.id); save(); refreshComments();
         };
         el.querySelector('[data-c=copy]').onclick = async e => {
           const btn = e.currentTarget;
           try { await navigator.clipboard.writeText(c.text); } catch {}
           btn.textContent = 'Copied'; setTimeout(() => btn.textContent = 'Copy text', 1200);
         };
+        el.querySelector('[data-c=open]')?.remove(); // no longer rendered
       });
+      const dEl = wrap.querySelector('[data-draft]');
+      if (dEl) {
+        const ta = dEl.querySelector('[data-draft=text]');
+        ta.oninput = () => { draft.text = ta.value; if (draft.error) { draft.error = ''; const err = dEl.querySelector('.c-error'); err.hidden = true; err.textContent = ''; } };
+        ta.onkeydown = ev => { if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); dEl.querySelector('[data-draft=add]')?.click(); } };
+        dEl.querySelector('[data-draft=add]').onclick = () => {
+          const text = draft.text.trim();
+          if (!text) { draft.error = 'Write a comment first.'; refreshComments(); document.querySelector('[data-draft] textarea')?.focus(); return; }
+          const author = FB && !FB.hasReviewer() ? FB.setReviewer(dEl.querySelector('[data-draft=name]')?.value || '') : undefined;
+          const c = FB ? FB.add({ key: draft.key, type: draft.type, text, frame: draft.frame, frameIndex: draft.frameIndex, x: draft.x, y: draft.y, near: draft.near, component: draft.component }, author)
+            : { id: Date.now().toString(36), key: draft.key, type: draft.type, text, done: false, at: new Date().toISOString(), ...draft };
+          if (!FB) comments.push(c);
+          draft = null; selectedIds = new Set([c.id]); save(); refreshComments();
+        };
+        dEl.querySelector('[data-draft=cancel]').onclick = () => { draft = null; refreshComments(); };
+      }
       if (current) renderMarks();
     }
-    // Outlines are measured from the live layout, so redraw them once fonts and images settle and
-    // whenever a frame's content changes size; otherwise the first draw can be off by a few rows.
-    let marksRaf = 0;
-    const scheduleMarks = () => { if (marksRaf) return; marksRaf = requestAnimationFrame(() => { marksRaf = 0; if (current) renderMarks(); }); };
-    if (document.fonts?.ready) document.fonts.ready.then(scheduleMarks);
-    window.addEventListener('load', scheduleMarks);
-    window.addEventListener('resize', scheduleMarks);
-    const marksRO = new ResizeObserver(scheduleMarks);
-    new MutationObserver(() => document.querySelectorAll('#sg-inner .frame-desktop, #sg-inner .frame-tablet, #sg-inner .frame-mobile')
-      .forEach(f => { if (!f.dataset.ro) { f.dataset.ro = '1'; marksRO.observe(f); [...f.children].forEach(ch => marksRO.observe(ch)); } }))
-      .observe(document.body, { childList: true, subtree: true });
+    function renderIdentity() {
+      const el = $('s-identity'); if (!el) return;
+      if (!FB) { el.classList.add('hidden'); return; }
+      if (identityEdit) {
+        el.classList.remove('hidden');
+        el.innerHTML = `Reviewing as <input id="s-name-edit" aria-label="Your name" autocomplete="name" maxlength="60" value="${esc(FB.reviewer())}"> <button type="button" data-identity-save>Save</button> <button type="button" data-identity-cancel>Cancel</button>`;
+      } else if (FB.hasReviewer()) {
+        el.classList.remove('hidden');
+        el.innerHTML = `Reviewing as <b>${esc(FB.reviewer())}</b> · <button type="button" data-identity-change>Change</button>`;
+      } else {
+        el.classList.add('hidden');
+      }
+    }
     // Hidden (filtered) frames stay in the DOM, so frameIndex values remain stable
     const framesInStage = () => [...document.querySelectorAll('#sg-inner ' + FRAMES.split(',').join(', #sg-inner '))];
     /** One dashed outline per component (all its comments share it); no numbers on the canvas. */
@@ -591,7 +777,7 @@
       const num = id => all.findIndex(x => x.id === id) + 1;
       const groups = new Map();
       all.forEach(c => {
-        if (c.frameIndex == null || !frames[c.frameIndex]) return;
+        if (c.deleted || c.frameIndex == null || !frames[c.frameIndex]) return;
         const frame = frames[c.frameIndex];
         if (!c.component) {
           const dot = document.createElement('button');
@@ -749,15 +935,17 @@
           md += `\n## [${id}] ${tplById(id)?.dataset.title || '(screen removed)'}\n`;
         }
         else md += `\n## Diagram: ${k.slice(8)}\n`;
-        listFor(k).forEach((c, i) => {
+        listFor(k).filter(c => !c.deleted).forEach((c, i) => {
           const where = c.frame ? ` · ${c.frame} · near "${c.near || '-'}" · position (${c.x}%, ${c.y}%)` : '';
           const comp = c.component
             ? ` · component ${componentLine(c.component)}${c.missing ? " (Can't find this component)" : ''}`
             : '';
-          md += `${i + 1}. ${c.done ? '✅ ' : ''}**${c.type}**${where}${comp} — ${c.text.trim().replace(/\n+/g, ' ') || '(no details)'}\n`;
+          md += `${i + 1}. ${statusOf(c) === 'done' ? '✅ ' : ''}**${c.type}**${where}${comp} — ${c.text.trim().replace(/\n+/g, ' ') || '(no details)'}\n`;
         });
       });
       if (!comments.length) md += '\n(no comments yet)\n';
+      const hidden = comments.filter(c => c.deleted).length;
+      if (hidden) md += `\n_${hidden} deleted comment${hidden === 1 ? '' : 's'} hidden_\n`;
       return md;
     }
     async function copyExport() {
@@ -889,7 +1077,10 @@
       screens: () => showScreen(current || ids[0]), overview: showOverview, diagrams: () => showDiagrams(), components: showComponents, prev: () => step(-1), next: () => step(1),
       export: () => { $('export-text').value = exportMarkdown(); $('export').showModal(); },
       'add-general': () => newComment({ frame: null }),
-      'clear-done': () => { comments = comments.filter(c => !c.done); save(); $('export-text').value = exportMarkdown(); refreshComments(); },
+      'clear-done': () => {
+        comments.filter(c => !c.deleted && statusOf(c) === 'done').forEach(c => FB ? FB.remove(c) : (c.deleted = true));
+        save(); $('export-text').value = exportMarkdown(); refreshComments();
+      },
       download: downloadExport, copy: copyExport, 'close-export': () => $('export').close(),
       'zoom-in': () => stepZoom(1), 'zoom-out': () => stepZoom(-1),
       'zoom-fit': () => activeZoom()?.fit(), 'zoom-100': () => activeZoom()?.set(1),
@@ -907,6 +1098,15 @@
     $('anno-toggle').onchange = e => document.body.classList.toggle('hide-anno', !e.target.checked);
     document.addEventListener('keydown', e => {
       if (e.target.closest('input,textarea,select,dialog')) return;
+      if (e.key === 'Escape' && $('s-import-confirm') && !$('s-import-confirm').classList.contains('hidden')) {
+        $('s-import-confirm').classList.add('hidden'); $('s-import')?.focus(); e.preventDefault(); return;
+      }
+      if (e.key === 'Escape' && confirmDelete.size) {
+        const id = [...confirmDelete][0]; confirmDelete.clear(); refreshComments();
+        cardFor(id)?.querySelector('[data-c=del]')?.focus();
+        e.preventDefault();
+        return;
+      }
       if (commentMode && (e.key === 'Tab' || (e.key === 'Enter' && pickEl))) {
         e.preventDefault();
         if (e.key === 'Tab') movePick(e.shiftKey ? -1 : 1);

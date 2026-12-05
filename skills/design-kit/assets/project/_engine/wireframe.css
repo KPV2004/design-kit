@@ -275,3 +275,74 @@ body.dev-mobile  .frame-desktop, body.dev-mobile  .frame-tablet { display: none;
 /* Engine marks are inserted into project markup: a parent's space-y-* / gap utilities must not move them. */
 .c-outline { margin:0 !important; }
 .c-dot { margin:-5px 0 0 -5px !important; }
+/* ---- 3.2 shared/local feedback ---- */
+.rv-mode-row, .c-mode-row { display:flex; align-items:center; gap:6px; min-width:0; }
+.rv-mode, .c-mode-line { display:inline-flex; align-items:center; gap:5px; max-width:100%; height:22px; padding:0 8px; border-radius:999px;
+  border:1px solid #cbd5e1; background:#f8fafc; color:#475569; font-size:11px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.rv-mode::before, .c-mode-line::before { content:''; width:6px; height:6px; border-radius:999px; background:#16a34a; flex-shrink:0; }
+.rv-mode[data-mode="local"], .c-mode-line[data-mode="local"] { background:#fffbeb; border-color:#fcd34d; color:#92400e; }
+.rv-mode[data-mode="local"]::before, .c-mode-line[data-mode="local"]::before { background:#d97706; }
+.rv-mode[data-mode="failed"], .c-mode-line[data-mode="failed"] { background:#fef2f2; border-color:#fca5a5; color:#b91c1c; }
+.rv-mode[data-mode="failed"]::before, .c-mode-line[data-mode="failed"]::before { background:#dc2626; }
+.rv-retry, .c-retry { border:0; background:none; color:#b91c1c; font:600 12px/1 inherit; text-decoration:underline; cursor:pointer; padding:6px; min-height:32px; }
+.rv-identity, .c-identity { margin:0; font-size:12px; color:#4f5d5f; }
+.rv-identity input, .c-identity input { height:28px; border:1px solid #cbd5e1; border-radius:6px; padding:0 6px; font:inherit; }
+.rv-foot, .c-panel-foot { margin-top:auto; padding:10px 14px; border-top:1px solid #e5eaeb; display:grid; gap:6px; }
+.rv-foot-status, .c-foot-status { margin:0; font-size:12px; color:#08717d; }
+.rv-import, .c-import { justify-self:start; font-size:12px; padding:6px 10px; border:1px solid #cbd5e1; border-radius:8px; background:#fff; color:#283233; cursor:pointer; min-height:32px; }
+.c-import-confirm { font-size:12px; color:#283233; display:grid; gap:6px; }
+.c-import-confirm p { margin:0; }
+.c-import-confirm .c-actions { justify-content:flex-end; }
+.c-top { display:flex; align-items:center; gap:8px; font-size:11px; color:#4f5d5f; }
+.c-where { font-size:12px; }
+.c-author { font-weight:600; color:#283233; max-width:16ch; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.c-tag { font-size:11px; font-weight:600; border-radius:999px; padding:1px 8px; border:1px solid #cbd5e1; }
+.c-tag.fix { color:#b91c1c; border-color:#fecaca; background:#fef2f2; }
+.c-tag.question { color:#1d4ed8; border-color:#bfdbfe; background:#eff6ff; }
+.c-tag.add { color:#15803d; border-color:#bbf7d0; background:#f0fdf4; }
+.c-status { display:inline-flex; align-items:center; font-size:11px; font-weight:600; border-radius:999px; padding:1px 8px; border:1px solid #cbd5e1; }
+.c-status::before { content:''; width:6px; height:6px; border-radius:999px; background:currentColor; margin-right:4px; }
+.c-status.open { color:#475569; background:#f1f5f9; }
+.c-status.answered { color:#1d4ed8; border-color:#bfdbfe; background:#eff6ff; }
+.c-status.done { color:#15803d; border-color:#bbf7d0; background:#f0fdf4; }
+.c-status.draft { color:#4f5d5f; background:#f1f5f9; border-style:dashed; }
+.c-actions { display:flex; flex-wrap:wrap; align-items:center; gap:10px; font-size:12px; color:#4f5d5f; }
+.c-actions button:not(.c-btn) { border:0; background:none; padding:0; color:#08717d; font:inherit; font-weight:600; cursor:pointer; min-height:32px; }
+.c-actions .c-danger, .c-actions button.c-danger { color:#b91c1c; }
+.c-actions select { font:inherit; font-size:12px; border:1px solid #cbd5e1; border-radius:6px; padding:2px 4px; background:#fff; }
+.c-btn { border:1px solid #cbd5e1; border-radius:6px; padding:5px 10px; background:#fff; font:inherit; font-size:12px; cursor:pointer; min-height:32px; }
+.c-btn-primary { background:#08717d; border-color:#08717d; color:#fff; font-weight:600; }
+.c-btn[aria-busy="true"] { opacity:.6; cursor:progress; }
+.c-name { display:grid; gap:2px; font-size:12px; }
+.c-name input { height:32px; border:1px solid #cbd5e1; border-radius:6px; padding:0 8px; font:inherit; }
+.c-name small { color:#64748b; font-size:11px; }
+.c-replies { margin:0; padding-left:10px; list-style:none; display:grid; gap:6px; border-left:2px solid #e5eaeb; }
+.c-error { margin:0; color:#b91c1c; font-size:12px; }
+.c-more { border:0; background:none; color:#08717d; font:600 12px/1.4 inherit; cursor:pointer; padding:0; text-align:left; }
+.c-empty { margin:0; color:#64748b; font-size:12px; }
+.c-draft { border-style:dashed !important; border-color:#08717d !important; background:#f0fbfc !important; }
+.c-confirm { color:#b91c1c; font-weight:600; }
+@media (max-width: 700px) {
+  .c-btn, .c-actions button:not(.c-btn), .c-actions select { min-height:44px; }
+  .c-name input, .rv-identity input, .c-identity input { height:44px; }
+  .c-author { max-width:12ch; }
+}
+
+/* F1 P1: reply rows, focus ring, 44px touch targets */
+.c-replies { list-style:none; margin:0; padding:8px 0 0; display:grid; gap:8px; border-top:1px solid #e5eaeb; }
+.c-reply-item { font-size:12px; line-height:1.5; }
+.c-reply-item b { font-size:12px; font-weight:600; }
+.c-reply-item time { font-size:12px; color:#64748b; margin-left:4px; }
+.c-reply-item p { margin:2px 0 0; font-size:13px; line-height:1.5; white-space:pre-wrap; }
+.c-reply-box { display:grid; gap:6px; padding-top:8px; border-top:1px solid #e5eaeb; }
+.c-reply-box .c-actions { gap:8px; }
+.c-btn:focus-visible, .c-actions button:focus-visible, .c-more:focus-visible, .c-filters button:focus-visible,
+.c-import:focus-visible, .c-retry:focus-visible, .c-name input:focus-visible, .rv-identity input:focus-visible,
+.c-identity input:focus-visible, .c-item:focus-visible, .c-card:focus-visible { outline:2px solid #6366f1; outline-offset:2px; }
+@media (max-width: 700px) {
+  .c-filters button, .c-import, .rv-import, .c-retry, .rv-retry, .c-more { min-height:44px; padding-top:8px; padding-bottom:8px; }
+  .c-more { display:inline-flex; align-items:center; }
+}
+
+/* Card, draft and reply text boxes fill the card (3.2 dropped the Tailwind w-full classes). */
+.rv-list textarea { display:block; width:100%; box-sizing:border-box; border:1px solid #cbd5e1; border-radius:6px; padding:6px 8px; font:inherit; font-size:13px; resize:vertical; }

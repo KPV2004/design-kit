@@ -1,5 +1,26 @@
 # Changelog
 
+## 3.2.0 — 2026-12-05
+### Added
+- **Shared review panel (F1):** cards show author, `createdAt` time, status (open/answered/done; answered filters as Open) and replies; the first comment asks the reviewer name inline (no prompt); a new comment is a draft until **Add comment**; delete and import confirm inline; the mode badge shows Shared / This browser only / Save failed with Retry; Import writes only comments that are still browser-only; 3.1 browser comments migrate automatically.
+- **Shared review (F1):** `_tools/serve.py` (Python standard library) serves a project on `http://127.0.0.1:8932` and stores review comments in `feedback/<page>.json` for the `wireframes` and `mock` pages. Pages open over that address see each other's comments; a page opened from `file://` or without the server keeps the 3.1 browser-only mode and never loses local comments. Writes are atomic, a page carries a `revision` so a stale tab gets 409 instead of overwriting, deleted comments stay as tombstones, comments carry author/createdAt/updatedAt/status and replies, and 3.1 comments can be imported. A file that cannot be read or validated is copied to `<page>.json.bad-<stamp>` before a new save may replace it.
+- **Version compare (F2):** `_tools/snapshot.py` captures every screen at desktop and mobile into `versions/<ver>/` with `boxes.json` (and, for `file://`, `versions/index.js` and per-version `boxes.js`). `compare.html` picks two versions, a page, a screen and a device, then shows side-by-side panes or a slider and highlights added, removed, moved (over 8 px) and resized (over 4 px) components. It works from `file://`: no JSON is fetched, the version data is loaded as scripts.
+- **React starter export (F3):** `_tools/export_react.py` turns `mock.html` plus the design.md §5.1 component mapping into `export/react/screens/<Pascal>.tsx`, generated components for rows without a Source, Tailwind tokens from `export_tokens.py`, `manifest.json` and a short README. It converts class/for/style, closes void tags, removes engine scripts and handlers, moves example text into a `copy` constant and turns `data-state` into a `state` prop. The output is starter code — no data fetching, interactions are TODOs, accessibility still needs a review — and CI checks its structure with Python (no Node).
+
+### Fixed (final QA)
+- The mock's Shared / This browser only badge was always hidden: it used `data-state`, which the mock's state switcher hides on every element that is not the chosen variant. It now uses `data-mode`.
+- A 3.1 mock comment (frame `screen`, no `frameIndex`) migrated into an anchor the server rejects, so the page stayed on Save failed. Migration now defaults `frameIndex` to 0.
+- Wireframe comment, draft and reply text boxes fill the card again (they were 178 px wide).
+- `compare.html` on a wide screen keeps its options on one wrapping line instead of a 255 px column.
+- `snapshot.py` names buttons, links and headings by their visible text (the 3.1 rule), and `compare.html` also pairs components by tag + label, so a button whose size or variant class changed shows as resized, not removed + added.
+- React export: mapped package components (e.g. `NavLink` from `react-router`) are imported, router links get `to` instead of `href`, sample field values become `defaultValue` / `defaultChecked`, `inputmode` and similar attributes are camel-cased, and custom elements such as `<iconify-icon>` get `types/custom-elements.d.ts`. The procura example now passes `tsc --strict` and `vite build` with stub components.
+
+### Known limitations
+- §5.1 rows that span several elements do not map automatically; only props written in the Code component cell and size (sm/lg) are applied.
+- States other than the first are not exported as separate files; they are listed as TODO comments.
+- The compare page shows the four change types from the requirements; a change that is neither moved nor resized gets no outline.
+- Exported React code is not type-checked in CI (no Node there); the example was checked locally with `tsc --strict` + `vite build`.
+
 ## 3.1.0 — 2026-12-04
 - The component gallery's inline confirm dialog stays inside its own 16rem box without Tailwind (offline or CDN blocked); before, it covered the form fields above it.
 - Comment outlines and dots keep their own margin when a frame or screen uses Tailwind `space-y-*` (the utility's 16px top margin pushed the outline below its component).

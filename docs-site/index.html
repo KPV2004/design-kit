@@ -11,7 +11,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="dk-version" content="3.1.0">
+<meta name="dk-version" content="3.2.0">
 <title>Design Kit — wireframes, mockups and specs from a prompt</title>
 <meta name="description" content="A skill that turns an app idea into a complete, reviewable design project: wireframes of every screen, a clickable mock with a theme picker, a stand-alone UX spec, dev diagrams and design tokens — in English or Thai.">
 <link rel="icon" href="icon.png">
@@ -182,6 +182,9 @@
       <div class="surface p-5"><h3 class="font-semibold ink">A spec devs implement from — and a test plan</h3><p class="text-sm mt-2 muted">State matrix, exact error text, interactions, copy deck (EN/TH), API contract; plus <code class="inline">usability-test.md</code> with five tasks and success criteria to run on the prototype.</p></div>
       <div class="surface p-5"><h3 class="font-semibold ink">Dev diagrams + tokens</h3><p class="text-sm mt-2 muted">User flow, ER, state and sequence diagrams in Mermaid; <code class="inline">tokens.css</code> / Tailwind / JSON with dark values and a Flutter mapping.</p></div>
       <div class="surface p-5"><h3 class="font-semibold ink">Changes propagate, then verify</h3><p class="text-sm mt-2 muted">"Add a phone field" edits every affected file. <code class="inline">verify.py</code> checks pairing, tokens, icons, diagrams and stale engines.</p></div>
+      <div class="surface p-5"><h3 class="font-semibold ink">Shared review</h3><p class="text-sm mt-2 muted">Serve the folder with <code class="inline">_tools/serve.py</code> and everyone on the machine reviews the same comments in <code class="inline">feedback/&lt;page&gt;.json</code>; <code class="inline">file://</code> still falls back to this browser, with import.</p></div>
+      <div class="surface p-5"><h3 class="font-semibold ink">Compare two versions</h3><p class="text-sm mt-2 muted"><code class="inline">snapshot.py</code> captures each version; <code class="inline">compare.html</code> shows A/B side by side or as a slider and outlines added, removed, moved (over 8 px) and resized (over 4 px) components — from <code class="inline">file://</code>.</p></div>
+      <div class="surface p-5"><h3 class="font-semibold ink">React starter from the mock</h3><p class="text-sm mt-2 muted"><code class="inline">export_react.py</code> maps the mock through design.md §5.1 into TSX, generated components, tokens and a manifest. Starter code only: no data fetching, TODOs for interactions, accessibility review needed.</p></div>
     </div>
   </div>
   <div data-lang="th">
@@ -194,6 +197,9 @@
       <div class="surface p-5"><h3 class="font-semibold ink">Spec ที่ dev ใช้ได้เลย + แผนทดสอบ</h3><p class="text-sm mt-2 muted">ตาราง state, ข้อความ error ตรงตัว, interactions, copy deck (EN/TH), API contract และ <code class="inline">usability-test.md</code> 5 tasks พร้อมเกณฑ์สำเร็จไว้ทดสอบกับผู้ใช้จริง</p></div>
       <div class="surface p-5"><h3 class="font-semibold ink">Diagram + tokens</h3><p class="text-sm mt-2 muted">User flow, ER, state, sequence ใน Mermaid; <code class="inline">tokens.css</code> / Tailwind / JSON พร้อมค่า dark และ mapping สำหรับ Flutter</p></div>
       <div class="surface p-5"><h3 class="font-semibold ink">แก้จุดเดียว อัปเดตทุกที่</h3><p class="text-sm mt-2 muted">"เพิ่มช่องเบอร์โทร" แก้ทุกไฟล์ที่เกี่ยวข้อง แล้ว <code class="inline">verify.py</code> ตรวจการจับคู่หน้าจอ, tokens, icon, diagram และ engine ที่ล้าสมัย</p></div>
+      <div class="surface p-5"><h3 class="font-semibold ink">รีวิวร่วมกัน</h3><p class="text-sm mt-2 muted">เสิร์ฟโฟลเดอร์ด้วย <code class="inline">_tools/serve.py</code> แล้วทุกคนบนเครื่องเห็นความเห็นชุดเดียวกันใน <code class="inline">feedback/&lt;page&gt;.json</code>; เปิดผ่าน <code class="inline">file://</code> ยังถอยไปโหมดเบราว์เซอร์นี้พร้อม import ได้</p></div>
+      <div class="surface p-5"><h3 class="font-semibold ink">เทียบสองเวอร์ชัน</h3><p class="text-sm mt-2 muted"><code class="inline">snapshot.py</code> เก็บภาพแต่ละเวอร์ชัน; <code class="inline">compare.html</code> เทียบ A/B แบบข้างกันหรือ slider และวาดกรอบ added, removed, moved (เกิน 8 px), resized (เกิน 4 px) — ใช้บน <code class="inline">file://</code> ได้</p></div>
+      <div class="surface p-5"><h3 class="font-semibold ink">React ตั้งต้นจาก mock</h3><p class="text-sm mt-2 muted"><code class="inline">export_react.py</code> แปลง mock ตาม design.md §5.1 เป็น TSX, component ที่ generate, tokens และ manifest · เป็นโค้ดตั้งต้น: ไม่มี data fetching, interaction เป็น TODO, ต้องตรวจ accessibility</p></div>
     </div>
   </div>
 
