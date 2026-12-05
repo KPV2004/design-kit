@@ -395,5 +395,85 @@
 </section>
 <!-- ════════ /SCREEN: design-system:mock ════════ -->
 </main>
+<!-- USABILITY-TASKS:START -->
+<script type="application/json" id="dk-usability-tasks">
+{
+  "entry": "login",
+  "tasks": [
+    {
+      "id": "T1",
+      "scenario": "You've just come out of a meeting. Check whether anything is waiting for your approval.",
+      "screens": [
+        "login",
+        "po-list"
+      ],
+      "start": "login",
+      "success": {
+        "screen": "po-list"
+      },
+      "title": "Sign in and find what is waiting for you"
+    },
+    {
+      "id": "T2",
+      "scenario": "Siam Steel's order for the Rayong plant is expected. Approve it.",
+      "screens": [
+        "po-list",
+        "po-detail"
+      ],
+      "start": "po-list",
+      "success": {
+        "marker": "T2",
+        "screen": "po-list"
+      },
+      "title": "Approve a routine order"
+    },
+    {
+      "id": "T3",
+      "scenario": "The order from Thai Logistics Partners is a duplicate. Send it back to the requester.",
+      "screens": [
+        "po-list",
+        "po-detail"
+      ],
+      "start": "po-list",
+      "success": {
+        "marker": "T3",
+        "screen": "po-list"
+      },
+      "title": "Reject an order with a reason"
+    },
+    {
+      "id": "T4",
+      "scenario": "Order 120 steel sheets from Siam Steel for the Plant cost center, needed by 5 December.",
+      "screens": [
+        "po-list",
+        "po-form",
+        "po-detail"
+      ],
+      "start": "po-list",
+      "success": {
+        "marker": "T4",
+        "screen": "po-detail"
+      },
+      "title": "Raise a new order and recover from an error"
+    },
+    {
+      "id": "T5",
+      "scenario": "A colleague sent you a link to an old order. Open it and get back to your orders.",
+      "screens": [
+        "not-found",
+        "po-list"
+      ],
+      "start": "not-found",
+      "success": {
+        "marker": "T5",
+        "screen": "po-list"
+      },
+      "title": "Follow a broken link"
+    }
+  ],
+  "version": 1
+}
+</script>
+<!-- USABILITY-TASKS:END -->
 </body>
 </html>

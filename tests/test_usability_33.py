@@ -3,6 +3,7 @@
 import http.client
 import importlib.util
 import json
+import re
 import os
 import tempfile
 import threading
@@ -15,6 +16,11 @@ REPO = Path(__file__).resolve().parents[1]
 SERVE_PATH = REPO / "skills" / "design-kit" / "scripts" / "serve.py"
 REPORT_PATH = REPO / "skills" / "design-kit" / "scripts" / "usability_report.py"
 SYNC_PATH = REPO / "skills" / "design-kit" / "scripts" / "sync_diagrams.py"
+TASKS_PATH = REPO / "skills" / "design-kit" / "scripts" / "sync_tasks.py"
+
+tasks_spec = importlib.util.spec_from_file_location("dk_sync_tasks", TASKS_PATH)
+sync_tasks = importlib.util.module_from_spec(tasks_spec)
+tasks_spec.loader.exec_module(sync_tasks)
 
 spec = importlib.util.spec_from_file_location("dk_serve33", SERVE_PATH)
 serve = importlib.util.module_from_spec(spec)
@@ -485,3 +491,80 @@ class FlowSyncTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SyncTasksTest(unittest.TestCase):
+    TASKS = {"version": 1, "entry": "login",
+             "tasks": [{"id": "T1", "title": "Sign in", "scenario": "Do it",
+                        "start": "login", "success": {"screen": "po-list"}}]}
+    MOCK = '<html><body><section class="screen" id="login:mock"></section>\n<!-- USABILITY-TASKS:START -->\n<!-- USABILITY-TASKS:END -->\n</body></html>'
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.write_tasks()
+        (self.root / "mock.html").write_text(self.MOCK, encoding="utf-8")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write_tasks(self, body=None, fence=True):
+        tasks = body if body is not None else json.dumps(self.TASKS)
+        text = "# Plan\n\n## Tasks\n\n" + ("```json usability-tasks\n" + tasks + "\n```\n" if fence else "") + "\n## Measures\n"
+        (self.root / "usability-test.md").write_text(text, encoding="utf-8")
+
+    def run_sync(self):
+        err = StringIO()
+        with redirect_stderr(err):
+            code = sync_tasks.main(["--root", str(self.root)])
+        return code, err.getvalue()
+
+    def test_embed_matches_the_block_and_is_idempotent(self):
+        code, err = self.run_sync()
+        self.assertEqual(code, 0, err)
+        mock = (self.root / "mock.html").read_text(encoding="utf-8")
+        embedded = re.search(r'<script[^>]*id="dk-usability-tasks"[^>]*>(.*?)</script>', mock, re.S)
+        self.assertIsNotNone(embedded)
+        self.assertEqual(json.loads(embedded.group(1)), self.TASKS)
+        self.assertIn('<section class="screen" id="login:mock">', mock)
+        first = (self.root / "mock.html").read_text(encoding="utf-8")
+        code, _ = self.run_sync()
+        self.assertEqual(code, 0)
+        self.assertEqual((self.root / "mock.html").read_text(encoding="utf-8"), first)
+
+    def test_no_markers_warns_and_leaves_the_file(self):
+        mock = "<html><body>no markers</body></html>"
+        (self.root / "mock.html").write_text(mock, encoding="utf-8")
+        code, err = self.run_sync()
+        self.assertEqual(code, 0)
+        self.assertIn("markers", err)
+        self.assertEqual((self.root / "mock.html").read_text(encoding="utf-8"), mock)
+
+    def test_no_block_warns_and_leaves_the_file(self):
+        self.write_tasks(fence=False)
+        before = (self.root / "mock.html").read_text(encoding="utf-8")
+        code, err = self.run_sync()
+        self.assertEqual(code, 0)
+        self.assertIn("no ```json usability-tasks", err)
+        self.assertEqual((self.root / "mock.html").read_text(encoding="utf-8"), before)
+
+    def test_multiple_blocks_are_an_error(self):
+        double = "```json usability-tasks\n" + json.dumps(self.TASKS) + "\n```\n```json usability-tasks\n" + json.dumps(self.TASKS) + "\n```\n"
+        (self.root / "usability-test.md").write_text("# Plan\n\n" + double, encoding="utf-8")
+        before = (self.root / "mock.html").read_text(encoding="utf-8")
+        code, err = self.run_sync()
+        self.assertEqual(code, 1)
+        self.assertIn("2 task blocks", err)
+        self.assertEqual((self.root / "mock.html").read_text(encoding="utf-8"), before)
+
+    def test_script_end_tag_in_a_string_stays_json_equal(self):
+        tasks = dict(self.TASKS)
+        tasks["entry"] = "login"
+        tasks["tasks"] = [dict(self.TASKS["tasks"][0], scenario="Use </script> safely")]
+        self.write_tasks(json.dumps(tasks))
+        code, _ = self.run_sync()
+        self.assertEqual(code, 0)
+        mock = (self.root / "mock.html").read_text(encoding="utf-8")
+        embedded = re.search(r'<script[^>]*id="dk-usability-tasks"[^>]*>(.*?)</script>', mock, re.S)
+        self.assertEqual(json.loads(embedded.group(1))["tasks"][0]["scenario"], "Use </script> safely")
+        self.assertNotIn("</script>", embedded.group(1))
