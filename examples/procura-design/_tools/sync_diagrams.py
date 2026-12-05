@@ -84,15 +84,18 @@ def screen_graph(mock_text):
 
 
 def flow_mermaid(mock_text):
+    """The same chart verify.py computes: every screen, then every edge."""
     screens, edges = screen_graph(mock_text)
+
+    def node(screen):
+        return 'n_' + re.sub(r'[^A-Za-z0-9_]', '_', screen)
+
     lines = ['flowchart LR']
-    drawn = set()
+    for screen in sorted(screens):
+        lines.append(f'  {node(screen)}["{screen}"]')
     for source, target in sorted(edges):
-        drawn.update((source, target))
-        lines.append(f'  n_{source.replace("-", "_")}["{source}"] --> n_{target.replace("-", "_")}["{target}"]')
-    for screen in screens:
-        if screen not in drawn:
-            lines.append(f'  n_{screen.replace("-", "_")}["{screen}"]')
+        if source in screens and target in screens:
+            lines.append(f'  {node(source)} --> {node(target)}')
     return '\n'.join(lines)
 
 

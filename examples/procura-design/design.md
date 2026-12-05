@@ -276,3 +276,25 @@ Procura talks like a helpful colleague in purchasing: short, specific, no blame.
 | email-header | email | 1200x200 | png | — | TBD | needed | shown at 600 wide; never svg |
 | empty-orders | web | 240x160 | svg | po-list | TBD | needed | first-use empty state |
 
+
+## 10. Flow
+
+<!-- FLOW:START -->
+```mermaid
+flowchart LR
+  n_design_system["design-system"]
+  n_login["login"]
+  n_not_found["not-found"]
+  n_po_detail["po-detail"]
+  n_po_form["po-form"]
+  n_po_list["po-list"]
+  n_login --> n_po_list
+  n_not_found --> n_po_list
+  n_po_detail --> n_po_list
+  n_po_form --> n_po_detail
+  n_po_form --> n_po_list
+  n_po_list --> n_po_detail
+  n_po_list --> n_po_form
+  n_po_list --> n_po_list
+```
+<!-- FLOW:END -->
