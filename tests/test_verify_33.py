@@ -195,6 +195,12 @@ class A11yBrowser(unittest.TestCase):
                               'data-a11y-why="inline link">x</button>')
         self.assertTrue(has(errs, 'a11y A2', 'under 24'))
 
+    def test_inline_text_link_is_exempt_but_a_standalone_small_link_is_not(self):
+        errs, _ = self._check('<p>Read the <a href="#" style="width:20px;height:20px">terms</a> <span>page</span></p>')
+        self.assertFalse(has(errs, 'a11y A2', 'under 24'))
+        errs, _ = self._check('<p><a href="#" style="width:20px;height:20px">Terms</a></p>')
+        self.assertTrue(has(errs, 'a11y A2', 'under 24'))
+
 
 if __name__ == '__main__':
     unittest.main()

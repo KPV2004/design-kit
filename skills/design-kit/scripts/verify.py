@@ -1983,11 +1983,20 @@ A11Y_TARGET_JS = "(sid) => {" + A11Y_JS + r"""
   root.querySelectorAll(sel).forEach((el) => {
     if (!vis(el) || el.disabled) return;
     const st = getComputedStyle(el);
-    if (el.tagName === 'A' && (st.display === 'inline' || el.closest('.mk-breadcrumb, nav[aria-label="Breadcrumb"]'))) {
-      const before = (el.previousSibling && el.previousSibling.textContent || '').trim();
-      const after = (el.nextSibling && el.nextSibling.textContent || '').trim();
-      if (before || after || el.closest('.mk-breadcrumb, nav[aria-label="Breadcrumb"]')) return; // inline text / breadcrumb
-    }
+    const inlineTextLink = (node) => {
+      if (node.tagName !== 'A') return false;
+      if (node.closest('.mk-breadcrumb, nav[aria-label="Breadcrumb"]')) return true;
+      if (st.display !== 'inline') return false;
+      const before = (node.previousSibling && node.previousSibling.textContent || '').trim();
+      const after = (node.nextSibling && node.nextSibling.textContent || '').trim();
+      if (before || after) return true;
+      const host = node.closest('p,li,td,th,dd,dt,label,figcaption');
+      if (!host) return false;
+      const clone = host.cloneNode(true);
+      clone.querySelectorAll('a,button,input,select,textarea,[role="button"],[role="link"]').forEach((x) => x.remove());
+      return (clone.textContent || '').replace(/[^A-Za-z0-9\u0E00-\u0E7F]/g, '').length >= 2;
+    };
+    if (inlineTextLink(el)) return;
     let r = el.getBoundingClientRect();
     if (el.labels && el.labels.length) {
       [...el.labels].forEach((lab) => {
