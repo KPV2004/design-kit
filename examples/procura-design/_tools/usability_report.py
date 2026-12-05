@@ -63,8 +63,17 @@ def task_problem(task: object, state: str) -> str | None:
             return f"{tid} bad seq"
     elif state == "complete" and task.get("outcome") is None:
         return f"{tid} missing outcome"
-    if not isinstance(task.get("clicks"), int) or not isinstance(task.get("misclicks"), int):
+    clicks, misclicks = task.get("clicks"), task.get("misclicks")
+    if not isinstance(clicks, int) or isinstance(clicks, bool) or clicks < 0:
         return f"{tid} bad clicks"
+    if not isinstance(misclicks, int) or isinstance(misclicks, bool) or not 0 <= misclicks <= clicks:
+        return f"{tid} bad misclicks"
+    ended = task.get("endedAt")
+    if ended is not None and is_iso(ended):
+        begin = datetime.fromisoformat(task["startedAt"].replace("Z", "+00:00"))
+        finish = datetime.fromisoformat(ended.replace("Z", "+00:00"))
+        if finish < begin:
+            return f"{tid} ended before it started"
     path = task.get("path")
     if not isinstance(path, list) or not 1 <= len(path) <= 100:
         return f"{tid} bad path"

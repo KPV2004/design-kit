@@ -187,6 +187,26 @@ class UsabilityServerTest(unittest.TestCase):
         self.assertIn(413, statuses)
         self.assertEqual(self.request("GET", f"/_usability/{DATE}.json")[0], 200)
 
+    def test_head_answers_like_get_on_usability_paths(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            conn.request("HEAD", f"/_usability/{DATE}.json")
+            response = conn.getresponse()
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.read(), b"")
+            self.assertGreater(int(response.getheader("Content-Length")), 0)
+        finally:
+            conn.close()
+        sid = self.create("started")
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            conn.request("HEAD", f"/_usability/sessions/{DATE}/{sid}")
+            response = conn.getresponse()
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.read(), b"")
+        finally:
+            conn.close()
+
     def test_allow_header_for_the_aggregate_path(self):
         status, headers, body = self.request("DELETE", f"/_usability/{DATE}.json")
         self.assertEqual((status, body["error"]), (405, "method_not_allowed"))
@@ -378,6 +398,22 @@ class UsabilityReportTest(unittest.TestCase):
         self.run_report()
         text = (self.root / "usability-test.md").read_text(encoding="utf-8")
         self.assertIn("| T1 | 2/2 | 30 s | 6.0 |", text)
+
+    def test_negative_clicks_and_misclicks_are_skipped(self):
+        bad = session("complete", sid="s_20261205_8")
+        bad["tasks"][0]["clicks"] = -1
+        bad["tasks"][0]["misclicks"] = 0
+        self.write(DATE, [bad])
+        code, _, err = self.run_report()
+        self.assertEqual(code, 0)
+        self.assertIn("skipping", err)
+        self.assertNotIn("| T1 |", (self.root / "usability-test.md").read_text(encoding="utf-8"))
+        too_many = session("complete", sid="s_20261205_7")
+        too_many["tasks"][0]["clicks"] = 2
+        too_many["tasks"][0]["misclicks"] = 5
+        self.write(DATE, [too_many])
+        code, _, err = self.run_report()
+        self.assertIn("skipping", err)
 
     def test_negative_or_backwards_task_times_are_skipped(self):
         bad = session("complete", sid="s_20261205_9")

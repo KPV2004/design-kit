@@ -437,13 +437,8 @@ class FeedbackHandler(SimpleHTTPRequestHandler):
     def _route(self, head: bool) -> None:
         path = unquote(urlparse(self.path).path)
         if path.startswith(USABILITY_PREFIX):
-            if head:
-                if path == USABILITY_SESSIONS_COLLECTION or path.startswith(USABILITY_SESSIONS_PREFIX):
-                    self._usability_method_not_allowed()
-                else:
-                    self._usability_aggregate_method_not_allowed()
-            else:
-                self._usability_get(path)
+            # HEAD answers like GET; _json already omits the body for it.
+            self._usability_get(path)
             return
         if path == FEEDBACK_PREFIX + "ping":
             self._ping()
@@ -491,6 +486,9 @@ class FeedbackHandler(SimpleHTTPRequestHandler):
             return
         if path.startswith(USABILITY_SESSIONS_PREFIX):
             # sendBeacon can only POST: the update alias takes the same body.
+            # It is best effort: browsers may drop bodies over roughly 64 KB, so
+            # the normal save path is PUT and the started record survives a lost
+            # pagehide update.
             self._usability_put(path)
             return
         if path.startswith(USABILITY_PREFIX):
