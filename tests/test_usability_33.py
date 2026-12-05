@@ -472,8 +472,9 @@ class FlowSyncTest(unittest.TestCase):
         text = design.read_text(encoding="utf-8")
         self.assertIn("After.", text)
         self.assertNotIn("old", text)
-        self.assertIn('n_login["login"] --> n_po_list["po-list"]', text)
-        self.assertIn('n_po_detail["po-detail"] --> n_po_list["po-list"]', text)
+        self.assertIn('n_login["login"]', text)
+        self.assertIn('n_login --> n_po_list', text)
+        self.assertIn('n_po_detail --> n_po_list', text)
         self.assertNotIn("ghost", text)
         self.assertIn('n_orphan["orphan"]', text)
 
