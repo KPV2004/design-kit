@@ -113,7 +113,7 @@
     <div class="mod-group" role="group" aria-label="Outcome"><button type="button" data-outcome="pass">Pass</button><button type="button" data-outcome="help">Pass with help</button><button type="button" data-outcome="fail">Fail</button></div>
     <div class="mod-group" role="group" aria-label="SEQ"><span>SEQ</span><button type="button" data-seq="1">1</button><button type="button" data-seq="2">2</button><button type="button" data-seq="3">3</button><button type="button" data-seq="4">4</button><button type="button" data-seq="5">5</button><button type="button" data-seq="6">6</button><button type="button" data-seq="7">7</button></div>
     <label class="mod-field">Notes <textarea id="mod-notes" rows="3" maxlength="2000"></textarea></label>
-    <div class="mod-actions"><button id="mod-save" type="button">Save session</button><button id="mod-end" type="button">End session</button></div>
+    <div class="mod-actions"><button id="mod-save" type="button">Save session</button><button id="mod-end" type="button">End session</button><button id="mod-new" type="button">New participant</button></div>
   </section>
   <div id="stage" class="vp-desktop">
     <div id="device"><iframe id="frame" title="Mockup screen"></iframe></div>
@@ -174,7 +174,13 @@
   const screens = [...document.querySelectorAll('#screens > .screen')];
   const ids = screens.map(s => s.id);
   const byId = id => screens.find(s => s.id === id);
-  const firstId = () => ids.includes(location.hash.slice(1)) ? location.hash.slice(1) : ids[0];
+  const firstId = () => {
+    const raw = decodeURIComponent(location.hash.slice(1));
+    const entry = screens.find(s => s.hasAttribute('data-entry'));
+    if (!raw) return entry ? entry.id : ids[0];
+    const hit = ids.find(id => id === raw || id.replace(/:mock$/, '') === raw);
+    return hit || (entry ? entry.id : ids[0]);
+  };
   // On file:// the origin is opaque ("null"), so '*' is the only target; over http(s) pin both
   // the target origin and the event source to this page and its own iframe.
   const FILE = location.protocol === 'file:';
@@ -723,6 +729,8 @@
         if (!el || el.tagName === 'FORM') return;
         // Native controls already turn Enter/Space into a click; only the fallback needs this.
         if (el.matches('a[href],button,input,select,textarea')) return;
+        const interactive = e.target.closest('a[href],button,input,select,textarea,[role="button"],[role="link"]');
+        if (interactive && interactive !== el && el.contains(interactive)) return; // inner control acts
         if (e.target.matches('input,textarea,select,[contenteditable="true"]') && e.target !== el) return;
         e.preventDefault(); e.stopPropagation();
         postGoto(el);
@@ -1118,7 +1126,7 @@
           }
         } catch {}
       }
-      if ($('mod-open')) $('mod-open').onclick = () => {
+      const openParticipant = () => {
         const url = new URL(location.href);
         url.searchParams.set('prototype', '1');
         url.searchParams.delete('session');
@@ -1127,6 +1135,35 @@
         modParticipant = window.open(url.toString(), 'dkParticipant', 'width=1440,height=960');
         modStatus('Waiting for the participant window.');
       };
+      const resetSession = () => {
+        modSession = null; modRemote = null; modCreating = null;
+        try { sessionStorage.removeItem('design-kit.moderator.active'); } catch {}
+        modTask = null; modComplete = false; modOutcome = ''; modSeq = 0;
+        modStartedAt = ''; modTaskStartedAt = ''; modTaskEndedAt = '';
+        modClicks = 0; modMisclicks = 0; modPath = [];
+        modPaintMetrics();
+        if ($('mod-scenario')) $('mod-scenario').textContent = '';
+      };
+      const downloadAggregate = session => {
+        try {
+          const aggregate = { version: 1, date: session.date, sessions: [session] };
+          const blob = new Blob([JSON.stringify(aggregate, null, 2)], { type: 'application/json' });
+          const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'results-' + session.date + '.json'; a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        } catch {}
+        try { localStorage.setItem('design-kit.session.last', JSON.stringify(session)); } catch {}
+      };
+      if ($('mod-open')) $('mod-open').onclick = openParticipant;
+      if ($('mod-new')) $('mod-new').onclick = () => {
+        if (modSession && modSession.state !== 'complete') {
+          modStatus('End the current session before starting a new participant.');
+          return;
+        }
+        modParticipant?.close(); modParticipant = null;
+        resetSession();
+        openParticipant();
+        modStatus('New participant ready — press Start task.');
+      };
       if ($('mod-start')) $('mod-start').onclick = () => {
         modIndex = Number($('mod-task')?.value || 0);
         modTask = modTasks[modIndex];
@@ -1134,7 +1171,7 @@
         modClicks = 0; modMisclicks = 0; modPath = []; modOutcome = ''; modSeq = 0; modComplete = false;
         modTaskStartedAt = new Date().toISOString();
         modTaskEndedAt = '';
-        if (!modSession) {
+        if (!modSession || modSession.state === 'complete') {
           modStartedAt = modTaskStartedAt;
           modSession = newOfflineSession();
           modRemote = null;
@@ -1160,36 +1197,35 @@
       };
       if ($('mod-end')) $('mod-end').onclick = async () => {
         if (modSaving) { try { await modSaving; } catch {} }
-        if (!modSession) { modParticipant?.close(); modStatus('No session to end.'); return; }
+        if (!modSession) { modStatus('No session to end.'); return; }
         const allDone = modSession.tasks.length > 0 && modSession.tasks.every(t => t.outcome && t.seq);
         const nextState = allDone && !runnerActive() ? 'complete' : 'incomplete';
         modSession.endedAt = new Date().toISOString();
+        let failure = '';
         if (location.protocol !== 'file:') {
           const remote = await ensureRemoteSession();
           if (!remote) {
             modSession.state = 'incomplete';
-            modStatus('End failed: the server has no session for this run. The session stays incomplete — press End session to retry.');
-            try { localStorage.setItem('design-kit.session.last', JSON.stringify(modSession)); } catch {}
-            return;
+            failure = 'the server has no session for this run';
+          } else {
+            const res = await modPutSession(modSession, nextState);
+            if (res.ok) modSession.state = nextState;
+            else {
+              modSession.state = 'incomplete';
+              failure = 'the server did not accept the final save (' + (res.error || res.status) + ')';
+            }
           }
-          const res = await modPutSession(modSession, nextState);
-          if (!res.ok) {
-            modSession.state = 'incomplete';
-            modStatus('End failed: the server did not accept the final save (' + (res.error || res.status) + '). The session stays incomplete — press End session to retry.');
-            try { localStorage.setItem('design-kit.session.last', JSON.stringify(modSession)); } catch {}
-            return;
-          }
+        } else modSession.state = nextState;
+        const summary = 'Session ' + modSession.state + ' · ' + modSession.tasks.length + ' task(s) · '
+          + modSession.tasks.map(t => t.id + ' ' + t.outcome + '/SEQ ' + t.seq).join(' · ');
+        downloadAggregate(modSession);
+        if (failure) {
+          modStatus('End failed: ' + failure + '. The session stays incomplete — press End session to retry.');
+          return;
         }
-        modSession.state = nextState;
-        try {
-          const aggregate = { version: 1, date: modSession.date, sessions: [modSession] };
-          const blob = new Blob([JSON.stringify(aggregate, null, 2)], { type: 'application/json' });
-          const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'results-' + modSession.date + '.json'; a.click();
-          setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-        } catch {}
-        try { localStorage.setItem('design-kit.session.last', JSON.stringify(modSession)); } catch {}
-        modParticipant?.close();
-        modStatus('Session ' + modSession.state + ' · ' + modSession.tasks.length + ' task(s) · ' + modSession.tasks.map(t => t.id + ' ' + t.outcome + '/SEQ ' + t.seq).join(' · '));
+        modParticipant?.close(); modParticipant = null;
+        resetSession();
+        modStatus(summary + ' — press New participant for the next person.');
       };
     }
     if (isModerator) initModerator();
@@ -1286,6 +1322,13 @@
       url.searchParams.delete('session');
       url.searchParams.delete('token');
       location.href = url.toString();
+    }
+    function openProtoExitDialog() {
+      const dialog = $('proto-exit-dialog');
+      if (!dialog) return false;
+      if (!dialog.open) dialog.showModal();
+      $('proto-keep')?.focus();
+      return true;
     }
 
     // Grouped dropdown by module
@@ -1697,7 +1740,10 @@
         return;
       }
       if (d.type === 'goto-none') { showProtoToast('Not part of this prototype', 2000); return; }
-      if (d.type === 'exit-request') { if (proto && !runnerActive()) exitPrototype(); return; }
+      if (d.type === 'exit-request') {
+        if (proto) { if (runnerActive()) openProtoExitDialog(); else exitPrototype(); }
+        return;
+      }
       if (d.type === 'runner-click') { notifyRunner('click', { control: Boolean(d.control) }); return; }
       if (d.type === 'task-success') { notifyRunner('task-success', { marker: d.marker }); return; }
       if (d.type === 'comment-add') addComment(d);
@@ -1787,10 +1833,8 @@
       location.href = url.toString();
     };
     if ($('proto-exit')) $('proto-exit').onclick = () => {
-      if (runnerActive() && $('proto-exit-dialog')) {
-        $('proto-exit-dialog').showModal();
-        $('proto-keep')?.focus();
-        return;
+      if (runnerActive()) {
+        if (openProtoExitDialog()) return;
       }
       exitPrototype();
     };
@@ -1801,7 +1845,7 @@
     };
     document.addEventListener('keydown', e => {
       if (e.key !== 'Escape' || !proto) return;
-      if (runnerActive()) return; // a running task exits only through Exit + confirm
+      if (runnerActive()) { openProtoExitDialog(); return; } // a running task exits only through Exit + confirm
       if (document.querySelector('dialog[open], [role="dialog"]:not([hidden])')) return;
       exitPrototype();
     });

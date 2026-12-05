@@ -904,6 +904,19 @@ def prototype_checks(browser, root):
     check(pg.evaluate('location.hash') == '#po-detail:mock', 'data-goto did not push the screen hash')
     pg.go_back(); pg.wait_for_timeout(400)
     check(pg.evaluate("document.getElementById('screen-select').value") != 'po-detail:mock', 'back did not restore the screen')
+    # Enter on a control inside a data-goto container must not navigate the container.
+    frame.evaluate("""(() => { const c=document.createElement('div'); c.id='dk-nest'; c.setAttribute('data-goto','po-form');
+      c.style.cssText='position:fixed;left:8px;top:130px;width:220px;height:80px;z-index:99999;background:#fff';
+      const b=document.createElement('button'); b.id='dk-nest-btn'; b.textContent='Inner action';
+      b.style.cssText='position:absolute;right:8px;top:8px'; c.appendChild(b); document.body.appendChild(c); })()""")
+    pg.wait_for_timeout(200)
+    before = pg.evaluate("document.getElementById('screen-select').value")
+    frame.focus('#dk-nest-btn'); pg.keyboard.press('Enter'); pg.wait_for_timeout(400)
+    check(pg.evaluate("document.getElementById('screen-select').value") == before,
+          'Enter on a nested button navigated its data-goto container')
+    frame.locator('#dk-nest').click(position={'x': 8, 'y': 8}); pg.wait_for_timeout(400)
+    check(pg.evaluate("document.getElementById('screen-select').value") == 'po-form:mock',
+          'clicking the container outside its nested button did not navigate')
     frame.evaluate("""(() => { const a=document.createElement('a'); a.id='dk-none'; a.href='#'; a.textContent='Dead'; a.setAttribute('data-goto','none');
       a.style.cssText='position:fixed;left:8px;top:50px;z-index:99999;background:#fff;padding:8px'; document.body.appendChild(a); })()""")
     pg.wait_for_timeout(200); frame.click('#dk-none'); pg.wait_for_timeout(250)
@@ -917,6 +930,13 @@ def prototype_checks(browser, root):
     frame.evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))")
     pg.wait_for_timeout(1500)
     check(not pg.evaluate("document.body.classList.contains('proto')") and pg.is_visible('#tb'), 'Escape from the frame did not return to the engine shell')
+    # Schema 1.5: a first load with a screen hash uses it (base id or full :mock id) with state=default.
+    pg.goto(root.resolve().as_uri() + '/mock.html?prototype=1#po-detail', wait_until='domcontentloaded', timeout=60000)
+    pg.wait_for_timeout(1600)
+    check(pg.evaluate("document.getElementById('screen-select').value") == 'po-detail:mock',
+          'the initial location.hash (base id) did not open that screen')
+    check(pg.evaluate("history.state && history.state.screen") == 'po-detail:mock',
+          'the initial hash was not stored with replaceState')
     ctx.close()
 
 
@@ -951,6 +971,8 @@ def runner_checks(browser, root):
     frame.evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))")
     part.wait_for_timeout(300)
     check(part.evaluate("document.body.classList.contains('proto')"), 'Esc in the frame exited the prototype during a task')
+    check(part.is_visible('#proto-exit-dialog'), 'Esc in the frame did not open the Keep testing / End session dialog during a task')
+    part.click('#proto-keep'); part.wait_for_timeout(200)
     frame.locator('.screen.active button', has_text='Sign in').first.click(); part.wait_for_timeout(800)
     check('Task complete' in part.inner_text('#proto-task'), 'the participant did not complete the task')
     check('Task complete' in mod.inner_text('#mod-status'), 'the moderator did not detect success')
@@ -972,6 +994,23 @@ def runner_checks(browser, root):
     check(saved.get('state') == 'complete' and len(saved['tasks']) == 2 and saved['tasks'][0]['id'] == 'T1' and saved['tasks'][1]['id'] == 'T2',
           'the session did not keep both tasks or did not complete at End')
     check(saved.get('participant') == 'P1', 'the participant id changed between tasks')
+    check(mod.evaluate("sessionStorage.getItem('design-kit.moderator.active')") is None,
+          'End did not clear the active session marker')
+    check('New participant' in mod.inner_text('#mod-status'), 'End did not prompt for a new participant')
+    with mod.expect_popup() as pop3:
+        mod.click('#mod-new')
+    part2 = pop3.value; part2.route('https://**', block_cdn); part2.on('pageerror', lambda e: fail(f'runner participant 2 JS: {e}'))
+    part2.wait_for_selector('body', timeout=15000); part2.wait_for_timeout(1500)
+    mod.select_option('#mod-task', '0'); mod.click('#mod-start'); part2.wait_for_timeout(700)
+    frame2 = [f for f in part2.frames if f != part2.main_frame][0]
+    frame2.locator('.screen.active button', has_text='Sign in').first.click(); part2.wait_for_timeout(700)
+    check('Task complete' in mod.inner_text('#mod-status'), 'the new participant task did not complete')
+    mod.click('[data-outcome=pass]'); mod.click('[data-seq="5"]')
+    mod.click('#mod-save'); mod.wait_for_timeout(1200)
+    mod.click('#mod-end'); mod.wait_for_timeout(1200)
+    saved2 = mod.evaluate("JSON.parse(localStorage.getItem('design-kit.session.last'))")
+    check(saved2.get('participant') == 'P2' and len(saved2['tasks']) == 1 and saved2.get('state') == 'complete',
+          'the next participant appended to the previous complete session or did not start P2')
     if not part.is_closed():
         mod.close(); part.wait_for_timeout(1600)
         check('Waiting for moderator' in part.inner_text('#proto-task'), 'closing the moderator did not show Waiting for moderator')
@@ -1126,6 +1165,25 @@ def usability_server_checks(browser, root):
         check(len(done.get('tasks', [])) == 1 and done['tasks'][0].get('outcome') == 'pass'
               and done['tasks'][0].get('seq') == 6, 'the completed server record lost the saved task')
         check('Session complete' in mod.inner_text('#mod-status'), 'the moderator did not report the completed session')
+
+        # A completed session must not absorb the next participant: New participant + Start
+        # creates a second server record instead of PUTting into the complete one.
+        if not part.is_closed():
+            part.close(); mod.wait_for_timeout(400)  # the reloaded moderator has no handle to close it
+        with mod.expect_popup() as pop3:
+            mod.click('#mod-new')
+        part2 = pop3.value; part2.route('https://**', block_cdn); part2.on('pageerror', lambda e: fail(f'usability participant 2 JS: {e}'))
+        part2.wait_for_selector('body', timeout=15000); part2.wait_for_timeout(1200)
+        mod.select_option('#mod-task', '0'); mod.click('#mod-start'); part2.wait_for_timeout(1500)
+        doc = wait_sessions(lambda d: len(d['sessions']) == 2, 12)
+        check(doc is not None, 'Start after End did not create a second server session')
+        if doc is not None:
+            first = next((s for s in doc['sessions'] if s.get('sessionId') == done['sessionId']), None)
+            second = next((s for s in doc['sessions'] if s.get('sessionId') != done['sessionId']), None)
+            check(first is not None and first.get('state') == 'complete', 'the completed session changed')
+            check(second is not None and second.get('state') in ('started', 'incomplete'),
+                  'the new participant did not start its own session')
+            check(second is not None and second.get('participant') != 'P1', 'the new session reused the participant id')
     finally:
         if ctx is not None:
             ctx.close()
