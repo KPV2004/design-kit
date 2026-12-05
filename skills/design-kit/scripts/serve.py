@@ -42,6 +42,15 @@ MAX_TEXT = 8000
 MAX_REPLY_TEXT = 4000
 MAX_AUTHOR = 60
 FEEDBACK_PREFIX = "/_feedback/"
+USABILITY_PREFIX = "/_usability/"
+MAX_SESSION_BYTES = 262144
+MAX_SESSIONS = 500
+MAX_AGGREGATE_BYTES = 1024 * 1024
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+SESSION_ID_RE = re.compile(r"^P[0-9]{1,3}$")
+TASK_ID_RE = re.compile(r"^T[0-9]+$")
+DEVICES = {"desktop", "tablet", "mobile"}
+OUTCOMES = {"pass", "help", "fail"}
 
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
 STATUSES = {"open", "answered", "done"}
@@ -233,6 +242,114 @@ def validate_document(doc: object, page: str) -> None:
         raise SchemaError(errors)
 
 
+def validate_session(session: object) -> list[str]:
+    if not isinstance(session, dict):
+        return ["session: must be an object"]
+    errors: list[str] = []
+
+    def need(condition: bool, message: str) -> None:
+        if not condition:
+            errors.append(message)
+
+    need(session.get("version") == 1, "version: must be 1")
+    sid = session.get("sessionId")
+    need(isinstance(sid, str) and bool(SESSION_ID_RE.match(sid)), "sessionId: must match P[0-9]{1,3}")
+    date = session.get("date")
+    need(isinstance(date, str) and bool(DATE_RE.match(date)), "date: must be YYYY-MM-DD")
+    started, ended = session.get("startedAt"), session.get("endedAt")
+    need(is_iso(started), "startedAt: must be ISO UTC with milliseconds")
+    need(is_iso(ended), "endedAt: must be ISO UTC with milliseconds")
+    if isinstance(date, str) and isinstance(started, str):
+        need(started[:10] == date, "date: must equal the UTC date of startedAt")
+    need(session.get("device") in DEVICES, "device: must be desktop, tablet or mobile")
+    viewport = session.get("viewport")
+    need(isinstance(viewport, dict), "viewport: must be an object")
+    if isinstance(viewport, dict):
+        for axis in ("w", "h"):
+            value = viewport.get(axis)
+            need(isinstance(value, int) and not isinstance(value, bool) and value > 0,
+                 f"viewport.{axis}: must be a positive integer")
+    app_version = session.get("appVersion")
+    need(app_version is None or isinstance(app_version, str), "appVersion: must be a string")
+    notes = session.get("notes")
+    need(notes is None or (isinstance(notes, str) and len(notes) <= 2000), "notes: at most 2000 characters")
+    tasks = session.get("tasks")
+    need(isinstance(tasks, list), "tasks: must be an array")
+    if isinstance(tasks, list):
+        need(1 <= len(tasks) <= 20, "tasks: 1 to 20 items")
+        seen: set[str] = set()
+        for i, task in enumerate(tasks):
+            label = f"tasks[{i}]"
+            if not isinstance(task, dict):
+                errors.append(f"{label}: must be an object")
+                continue
+            tid = task.get("id")
+            if not isinstance(tid, str) or not TASK_ID_RE.match(tid):
+                errors.append(f"{label}.id: must match T[0-9]+")
+            elif tid in seen:
+                errors.append(f"{label}.id: duplicate")
+            else:
+                seen.add(tid)
+            t_start, t_end = task.get("startedAt"), task.get("endedAt")
+            need(is_iso(t_start), f"{label}.startedAt: must be ISO UTC with milliseconds")
+            need(is_iso(t_end), f"{label}.endedAt: must be ISO UTC with milliseconds")
+            duration = task.get("durationMs")
+            need(isinstance(duration, int) and not isinstance(duration, bool) and duration >= 0,
+                 f"{label}.durationMs: must be an integer >= 0")
+            if is_iso(t_start) and is_iso(t_end) and isinstance(duration, int):
+                begin = datetime.fromisoformat(t_start.replace("Z", "+00:00"))
+                finish = datetime.fromisoformat(t_end.replace("Z", "+00:00"))
+                span = int((finish - begin).total_seconds() * 1000)
+                need(span >= 0 and abs(span - duration) <= 5000,
+                     f"{label}.durationMs: must match endedAt-startedAt within 5000 ms")
+            clicks, misclicks = task.get("clicks"), task.get("misclicks")
+            need(isinstance(clicks, int) and not isinstance(clicks, bool) and clicks >= 0,
+                 f"{label}.clicks: must be an integer >= 0")
+            need(isinstance(misclicks, int) and not isinstance(misclicks, bool) and 0 <= misclicks <= (clicks if isinstance(clicks, int) else 0),
+                 f"{label}.misclicks: must be 0..clicks")
+            path = task.get("path")
+            need(isinstance(path, list) and 1 <= len(path) <= 100 and all(isinstance(x, str) for x in path),
+                 f"{label}.path: 1 to 100 screen ids")
+            need(task.get("outcome") in OUTCOMES, f"{label}.outcome: must be pass, help or fail")
+            seq = task.get("seq")
+            need(isinstance(seq, int) and not isinstance(seq, bool) and 1 <= seq <= 7,
+                 f"{label}.seq: must be 1..7")
+            t_notes = task.get("notes")
+            need(t_notes is None or (isinstance(t_notes, str) and len(t_notes) <= 2000),
+                 f"{label}.notes: at most 2000 characters")
+    return errors
+
+
+def validate_aggregate(document: object, date: str) -> str | None:
+    if not isinstance(document, dict):
+        return "document: must be an object"
+    if document.get("version") != 1:
+        return "version: must be 1"
+    if document.get("date") != date:
+        return "date: does not match the file"
+    sessions = document.get("sessions")
+    if not isinstance(sessions, list):
+        return "sessions: must be an array"
+    if len(sessions) > MAX_SESSIONS:
+        return "sessions: too many"
+    seen: set[str] = set()
+    for session in sessions:
+        if isinstance(session, dict) and isinstance(session.get("startedAt"), str) and isinstance(session.get("date"), str):
+            if session["startedAt"][:10] != session["date"]:
+                self._error(HTTPStatus.BAD_REQUEST, "invalid_date", "date must equal the UTC date of startedAt.")
+                return
+        details = validate_session(session)
+        if details:
+            return "; ".join(details)
+        sid = session.get("sessionId")
+        if sid in seen:
+            return "duplicate sessionId"
+        seen.add(sid)
+        if session.get("date") != date:
+            return "session date does not match the file"
+    return None
+
+
 class FeedbackHandler(SimpleHTTPRequestHandler):
     """Static project files plus the /_feedback/ API."""
 
@@ -267,6 +384,12 @@ class FeedbackHandler(SimpleHTTPRequestHandler):
 
     def _route(self, head: bool) -> None:
         path = unquote(urlparse(self.path).path)
+        if path.startswith(USABILITY_PREFIX):
+            if head:
+                self._usability_method_not_allowed()
+            else:
+                self._usability_get(path)
+            return
         if path == FEEDBACK_PREFIX + "ping":
             self._ping()
             return
@@ -281,6 +404,9 @@ class FeedbackHandler(SimpleHTTPRequestHandler):
 
     def do_PUT(self) -> None:  # noqa: N802
         path = unquote(urlparse(self.path).path)
+        if path.startswith(USABILITY_PREFIX):
+            self._usability_method_not_allowed()
+            return
         if not path.startswith(FEEDBACK_PREFIX):
             self._method_not_allowed()
             return
@@ -298,12 +424,26 @@ class FeedbackHandler(SimpleHTTPRequestHandler):
         )
 
     def do_POST(self) -> None:  # noqa: N802
+        path = unquote(urlparse(self.path).path)
+        if path == USABILITY_PREFIX + "sessions":
+            self._usability_post()
+            return
+        if path.startswith(USABILITY_PREFIX):
+            self._usability_method_not_allowed()
+            return
         self._reject_other()
 
-    do_DELETE = do_PATCH = do_POST  # noqa: N815
+    def do_DELETE(self) -> None:  # noqa: N802
+        self._reject_other()
+
+    def do_PATCH(self) -> None:  # noqa: N802
+        self._reject_other()
 
     def _reject_other(self) -> None:
-        if unquote(urlparse(self.path).path).startswith(FEEDBACK_PREFIX):
+        path = unquote(urlparse(self.path).path)
+        if path.startswith(USABILITY_PREFIX):
+            self._usability_method_not_allowed()
+        elif path.startswith(FEEDBACK_PREFIX):
             self._method_not_allowed()
         else:
             self._error(HTTPStatus.METHOD_NOT_ALLOWED, "method_not_allowed", "Use GET.")
@@ -516,6 +656,153 @@ class FeedbackHandler(SimpleHTTPRequestHandler):
                 self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "write_failed", "Could not write the feedback file.")
                 return
             self._json(HTTPStatus.OK, stored)
+
+    # --- usability sessions ---------------------------------------------
+    def _usability_method_not_allowed(self) -> None:
+        self._json(
+            HTTPStatus.METHOD_NOT_ALLOWED,
+            {"error": "method_not_allowed", "message": "Use GET or POST."},
+            {"Allow": "GET, POST"},
+        )
+
+    def _usability_path(self, date: str) -> str | None:
+        if not DATE_RE.match(date):
+            return None
+        directory = os.path.join(self.root, "usability")
+        target = os.path.join(directory, "results-" + date + ".json")
+        real_target = os.path.realpath(target)
+        real_dir = os.path.realpath(directory)
+        real_root = os.path.realpath(self.root)
+        if not real_target.startswith(real_dir + os.sep):
+            return None
+        if not (real_dir == real_root or real_dir.startswith(real_root + os.sep)):
+            return None
+        return target
+
+    def _usability_get(self, path: str) -> None:
+        if not path.endswith(".json"):
+            self._usability_404()
+            return
+        date = path[len(USABILITY_PREFIX):-len(".json")]
+        target = self._usability_path(date)
+        if target is None:
+            self._usability_404()
+            return
+        try:
+            if os.path.getsize(target) > MAX_AGGREGATE_BYTES:
+                self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "damaged_file", "Could not read the usability file.")
+                return
+            with open(target, encoding="utf-8") as handle:
+                document = json.load(handle)
+        except FileNotFoundError:
+            self._json(
+                HTTPStatus.OK,
+                {"version": 1, "date": date, "sessions": []},
+                {"X-Usability-Exists": "0"},
+            )
+            return
+        except (OSError, UnicodeDecodeError, ValueError):
+            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "damaged_file", "Could not read the usability file.")
+            return
+        problem = validate_aggregate(document, date)
+        if problem:
+            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "damaged_file", "Could not read the usability file.")
+            return
+        self._json(HTTPStatus.OK, document, {"X-Usability-Exists": "1"})
+
+    def _usability_404(self) -> None:
+        self._error(HTTPStatus.NOT_FOUND, "not_found", "No such usability report.")
+
+    def _usability_post(self) -> None:
+        content_type = self.headers.get("Content-Type", "")
+        if content_type.split(";", 1)[0].strip().lower() != "application/json":
+            self._error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type", "Content-Type must be application/json.")
+            return
+        raw_length = self.headers.get("Content-Length")
+        try:
+            length = int(raw_length) if raw_length is not None else None
+        except ValueError:
+            self._error(HTTPStatus.BAD_REQUEST, "invalid_json", "Content-Length is not a number.")
+            return
+        if length is not None and length < 0:
+            self._error(HTTPStatus.BAD_REQUEST, "invalid_json", "Content-Length must not be negative.")
+            return
+        if length is not None and length > MAX_SESSION_BYTES:
+            remaining = length
+            while remaining > 0:
+                chunk = self.rfile.read(min(remaining, 65536))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+            self._error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "too_large", "The session is too large.", max=MAX_SESSION_BYTES)
+            return
+        body = self.rfile.read(length if length is not None else MAX_SESSION_BYTES + 1)
+        if len(body) > MAX_SESSION_BYTES:
+            self._error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "too_large", "The session is too large.", max=MAX_SESSION_BYTES)
+            return
+        try:
+            session = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            self._error(HTTPStatus.BAD_REQUEST, "invalid_json", "The body is not valid JSON.")
+            return
+        if isinstance(session, dict) and isinstance(session.get("startedAt"), str) and isinstance(session.get("date"), str):
+            if session["startedAt"][:10] != session["date"]:
+                self._error(HTTPStatus.BAD_REQUEST, "invalid_date", "date must equal the UTC date of startedAt.")
+                return
+        details = validate_session(session)
+        if details:
+            self._error(HTTPStatus.BAD_REQUEST, "invalid_schema", "The session does not match schema 1.", details=details)
+            return
+        date = session["date"]
+        target = self._usability_path(date)
+        if target is None:
+            self._usability_404()
+            return
+        lock = _lock_for("usability:" + date)
+        with lock:
+            document = {"version": 1, "date": date, "sessions": []}
+            try:
+                if os.path.getsize(target) > MAX_AGGREGATE_BYTES:
+                    self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "damaged_file", "Could not read the usability file.")
+                    return
+                with open(target, encoding="utf-8") as handle:
+                    document = json.load(handle)
+            except FileNotFoundError:
+                pass
+            except (OSError, UnicodeDecodeError, ValueError):
+                self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "damaged_file", "Could not read the usability file.")
+                return
+            problem = validate_aggregate(document, date)
+            if problem:
+                self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "damaged_file", "Could not read the usability file.")
+                return
+            sessions = document["sessions"]
+            existing = next((item for item in sessions if item.get("sessionId") == session["sessionId"]), None)
+            if existing is not None:
+                self._json(
+                    HTTPStatus.CONFLICT,
+                    {
+                        "error": "duplicate_session",
+                        "message": "This session id is already in the file; download it and choose another id.",
+                        "date": date,
+                        "sessionId": session["sessionId"],
+                        "sessions": sessions,
+                    },
+                )
+                return
+            if len(sessions) >= MAX_SESSIONS:
+                self._error(HTTPStatus.CONFLICT, "too_many_sessions", "This day already has the maximum number of sessions.")
+                return
+            sessions.append(session)
+            sessions.sort(key=lambda item: item.get("startedAt", ""))
+            document["sessions"] = sessions
+            try:
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                self._write_atomic(target, document)
+            except OSError:
+                self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "write_failed", "Could not write the usability file.")
+                return
+            self._json(HTTPStatus.CREATED, {"ok": True, "date": date, "sessionId": session["sessionId"], "sessions": sessions})
 
     def _write_atomic(self, target: str, document: dict) -> None:
         os.makedirs(os.path.dirname(target), exist_ok=True)
