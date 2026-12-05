@@ -300,6 +300,43 @@ python3 _tools/export_react.py            # → export/react/
 
 It reads `mock.html` and the component mapping in design.md §5.1: rows whose class set matches a design component become that project component with its `Source` import; rows marked TBD become a generated component that keeps the mock markup with a restyle TODO. It also writes `tokens/` from `export_tokens.py`, `manifest.json` and a README for Vite and Next.js. Output is a **starting point**, not production code: no data fetching, engine interactions become `TODO(engine)` comments, `data-state` becomes a `state` prop with only the first state as markup, and accessibility needs a review. CI checks the files structurally with Python, so Node is not required.
 
+## Prototype and usability sessions (3.3)
+
+### Click a prototype
+
+Add `?prototype=1` to the mock (or press **Prototype** in its toolbar). The review tools, pins and notes disappear and only the chosen screen stays in its device frame; Esc leaves and the browser's back/forward buttons move between screens. Navigation comes from the markup: `data-goto="po-list"` on a button, link or row navigates on click and Enter, `data-goto-state="error"` also opens that state, and `data-goto="none"` marks a control that intentionally does nothing (a "Not part of this prototype" toast). Old `onclick="showScreen(...)"` still works.
+
+### Run a usability session
+
+Tasks live in `usability-test.md` as one ```json usability-tasks block (id, title, scenario, start screen, expected screens, success screen/state/marker). The moderator panel starts a task, the participant sees only its title and scenario, and the runner records time, clicks, misclicks and the screen path; the moderator ends it with **Pass**, **Pass with help** or **Fail** plus a SEQ score 1–7.
+
+With `serve.py` running, a session is created at **Start** (a server id and revision 0) and updated when it is saved or abandoned; the moderator can resume it from another tab. On plain `file://` the runner reads the task JSON embedded in `mock.html` by:
+
+```bash
+python3 _tools/sync_tasks.py             # usability-test.md → mock.html script block
+```
+
+and the finished session is downloaded as `usability/results-<date>.json`. A pagehide save uses a POST alias of the update endpoint because `sendBeacon` cannot PUT; it is best effort (a body over roughly 64 KB may be dropped) and the started record remains.
+
+Turn every saved session into the results table:
+
+```bash
+python3 _tools/usability_report.py       # fills RESULTS markers in usability-test.md
+```
+
+The table shows success n/N (only `pass` counts), the median time, the mean SEQ and the most revisited screens. Only `complete` sessions are counted; started or incomplete ones are reported separately and never folded into success.
+
+### Check flow and accessibility
+
+```bash
+python3 _tools/sync_diagrams.py --flow design.md mock.html
+python3 _tools/verify.py .
+```
+
+The flow chart is generated from the mock's valid `data-goto`/`showScreen` edges (standalone screens appear as single nodes); `verify.py` also flags a target that does not exist, a screen unreachable from the entry, a control with no destination and a `data-task-success` marker with no task. The accessibility checks cover A1 accessible name, A2 target size at 390 px, A3 keyboard focus order and A4 structure; `data-a11y-ignore="target-size"` with `data-a11y-why` records a deliberate exception (it cannot silence an error).
+
+Known limits: shared session saving, resume and the revision/409 flow need `serve.py`; screen-reader passes and CI Playwright 1.49.1 behaviour are not verified yet; A2/A3 browser checks run only where Playwright is installed.
+
 ## Repository layout
 
 ```
@@ -311,7 +348,7 @@ skills/design-kit/   the skill (this is what gets installed)
   SKILL.md               workflow instructions for Claude
   references/            color, icons, enterprise/web/mobile patterns, dev diagrams, accessibility
   assets/project/        the project template (content files + _engine/)
-  scripts/               verify.py, sync_diagrams.py, export_tokens.py, serve.py, snapshot.py, export_react.py
+  scripts/               verify.py, sync_diagrams.py, sync_tasks.py, export_tokens.py, serve.py, snapshot.py, export_react.py, usability_report.py
 examples/procura-design/ a full design project made with the skill — test fixture and the docs site's live demo
 tests/                   unit tests (scripts) and browser tests (engines, contrast in every theme)
 tools/
