@@ -66,6 +66,12 @@ class Flow(unittest.TestCase):
         _, warns = self.check(mk, '## Flow\n')
         self.assertTrue(has(warns, 'po-form', 'not reachable'))
 
+    def test_second_data_entry_is_a_root(self):
+        mk = (section('login', '<button data-goto="po-list">Go</button>', ' data-entry')
+              + section('po-list') + section('po-form', '', ' data-entry'))
+        _, warns = self.check(mk, '## Flow\n')
+        self.assertFalse(has(warns, 'po-form', 'not reachable'))
+
     def test_goto_and_onclick_warns(self):
         mk = section('login', '<button data-goto="po-list" onclick="showScreen(\'po-list:mock\')">Go</button>', ' data-entry') + section('po-list')
         _, warns = self.check(mk, '## Flow\n')

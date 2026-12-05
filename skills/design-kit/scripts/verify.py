@@ -1813,8 +1813,8 @@ def flow_checks(folder, mk, mk_sections, task_ids=None):
     if entry is None:
         err('mock: no entry screen — add data-entry to a .screen or create login')
         entry = sorted(ids)[0]
-    seen = {entry}
-    queue = [entry]
+    seen = set(entries) | {entry}
+    queue = list(seen)
     while queue:
         cur = queue.pop(0)
         for a, b in edges:
