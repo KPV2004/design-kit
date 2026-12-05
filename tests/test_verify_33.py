@@ -49,6 +49,18 @@ class Flow(unittest.TestCase):
         design = f'## Flow\n{verify.FLOW_START}\n{verify.flow_mermaid({"login", "po-list", "po-detail"}, {("login", "po-list"), ("po-list", "po-detail"), ("po-detail", "po-list")})}\n{verify.FLOW_END}\n'
         self.assertEqual(self.check(mk, design), ([], []))
 
+    def test_fenced_mermaid_block_matches(self):
+        mk = section('login', '<button data-goto="po-list">Go</button>', ' data-entry') + section('po-list')
+        body = verify.flow_mermaid({'login', 'po-list'}, {('login', 'po-list')})
+        design = f'## Flow\n{verify.FLOW_START}\n```mermaid\n{body}\n```\n{verify.FLOW_END}\n'
+        self.assertEqual(self.check(mk, design), ([], []))
+
+    def test_fenced_mermaid_wrong_content_is_an_error(self):
+        mk = section('login', '<button data-goto="po-list">Go</button>', ' data-entry') + section('po-list')
+        design = f'## Flow\n{verify.FLOW_START}\n```mermaid\nflowchart LR\n  n_wrong["wrong"]\n```\n{verify.FLOW_END}\n'
+        errs, _ = self.check(mk, design)
+        self.assertTrue(has(errs, 'FLOW block is out of sync'))
+
     def test_missing_target_is_an_error(self):
         mk = section('login', '<button data-goto="ghost">Go</button>', ' data-entry') + section('po-list')
         errs, _ = self.check(mk, '## Flow\n')

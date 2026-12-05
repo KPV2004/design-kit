@@ -1738,6 +1738,15 @@ def _screen_body(mk, sid):
     return m.group(1) if m else ''
 
 
+def _normalize_flow(text):
+    """Compare the FLOW block with or without its ```mermaid fence."""
+    t = (text or '').strip()
+    m = re.fullmatch(r'`{3,}(?:mermaid)?[ \t]*\n(.*?)\n`{3,}', t, re.S | re.I)
+    if m:
+        t = m.group(1)
+    return '\n'.join(line.rstrip() for line in t.strip().splitlines())
+
+
 def flow_checks(folder, mk, mk_sections, task_ids=None):
     """P3: data-goto/showScreen targets, unreachable screens, dead links and the design.md flow block."""
     ids = {sid[:-5] for sid in mk_sections if sid.endswith(':mock')}
@@ -1828,8 +1837,8 @@ def flow_checks(folder, mk, mk_sections, task_ids=None):
         text = design.read_text(encoding='utf-8')
         mermaid = flow_mermaid(ids, edges)
         if FLOW_START in text and FLOW_END in text:
-            block = text.split(FLOW_START, 1)[1].split(FLOW_END, 1)[0].strip()
-            if block != mermaid:
+            block = _normalize_flow(text.split(FLOW_START, 1)[1].split(FLOW_END, 1)[0])
+            if block != _normalize_flow(mermaid):
                 err('design.md FLOW block is out of sync — run scripts/sync_diagrams.py --flow design.md mock.html')
         elif FLOW_START in text or FLOW_END in text:
             warn('design.md has only one FLOW marker — add both <!-- FLOW:START --> and <!-- FLOW:END -->')
