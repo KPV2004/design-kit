@@ -85,18 +85,31 @@ class EngineVersion(unittest.TestCase):
 
 class UsabilityPlan(unittest.TestCase):
     TASK = "### T{n} Task {n}\n- **Scenario:** \"Do it\"\n- **Screens:** [{sid}]\n- **Success:** done\n\n"
+    BLOCK = """
+```json usability-tasks
+{"version": 1, "entry": "login", "tasks": [
+  {"id": "T1", "title": "Task 1", "scenario": "Do it", "start": "login", "success": {"screen": "po-list"}},
+  {"id": "T2", "title": "Task 2", "scenario": "Do it", "start": "login", "success": {"screen": "po-list"}},
+  {"id": "T3", "title": "Task 3", "scenario": "Do it", "start": "login", "success": {"screen": "po-list"}},
+  {"id": "T4", "title": "Task 4", "scenario": "Do it", "start": "login", "success": {"screen": "po-list"}},
+  {"id": "T5", "title": "Task 5", "scenario": "Do it", "start": "login", "success": {"screen": "po-list"}}
+]}
+```
 
-    def run_check(self, body):
+"""
+
+    def run_check(self, body, block=False):
         verify.errors.clear(); verify.warns.clear()
         with tempfile.TemporaryDirectory() as d:
             if body is not None:
-                (Path(d) / 'usability-test.md').write_text('# Plan\n\n## Tasks\n' + body + '## Measures\n')
+                text = '# Plan\n\n## Tasks\n' + body + (self.BLOCK if block else '') + '## Measures\n'
+                (Path(d) / 'usability-test.md').write_text(text)
             verify.usability_checks(Path(d), {'login', 'po-list'})
         return list(verify.errors), list(verify.warns)
 
     def test_five_valid_tasks_pass(self):
         body = ''.join(self.TASK.format(n=n, sid='po-list') for n in range(1, 6))
-        self.assertEqual(self.run_check(body), ([], []))
+        self.assertEqual(self.run_check(body, block=True), ([], []))
 
     def test_too_few_tasks(self):
         errs, _ = self.run_check(''.join(self.TASK.format(n=n, sid='login') for n in range(1, 4)))

@@ -1088,7 +1088,9 @@ def main(folder):
     if re.search(r'stack:\s*(flutter|react native|native)', header) and 'Platform mapping' not in design:
         warn('design.md stack is non-web but §2.8 platform mapping is missing — tokens/ alone cannot be pasted into Flutter/native code')
 
-    usability_checks(folder, ids_inv)
+    task_ids = usability_checks(folder, ids_inv, mk)
+    flow_checks(folder, mk, mk_sections, task_ids)
+    a11y_report_checks(folder, ids_inv)
     p1_checks(inv, spec)
     p2_checks(folder, inv, design, spec)
     feedback_checks(folder)
@@ -1102,6 +1104,7 @@ def main(folder):
         warn(f'version mismatch: design.md {dv.group(1)} vs spec {sv.group(1)}')
 
     browser_checks(files, mk_sections, all_icons)
+    a11y_browser_checks(files, mk_sections)
     return report(len(ids_inv))
 
 
@@ -1582,12 +1585,12 @@ def boxes_checks(folder):
                         warn(f'{spot}: no screenshot at {png.relative_to(folder)}')
 
 
-def usability_checks(folder, ids_inv):
-    """usability-test.md: at least 5 tasks, each with screens + a success criterion, screens from the inventory."""
+def usability_checks(folder, ids_inv, mk=''):
+    """usability-test.md: prose tasks plus the machine-readable ```json usability-tasks block."""
     f = folder / 'usability-test.md'
     if not f.exists():
         warn('no usability-test.md — add the test plan (5 tasks with success criteria) before handing over')
-        return
+        return []
     text = f.read_text(encoding='utf-8')
     tasks = re.split(r'^### ', text.split('## Tasks', 1)[-1].split('\n## ', 1)[0], flags=re.M)[1:]
     if len(tasks) < 5:
@@ -1606,9 +1609,496 @@ def usability_checks(folder, ids_inv):
         for i in ids:
             if i not in ids_inv:
                 err(f'usability-test.md task "{name}" uses screen "{i}" which is not in the design.md inventory')
+    parsed, problems = parse_usability_tasks(text, ids_inv, mk)
+    for level, message in problems:
+        (err if level == 'error' else warn)(message)
+    return [t['id'] for t in parsed if isinstance(t, dict) and isinstance(t.get('id'), str)]
+
+
+TASK_BLOCK = re.compile(r'^```json\s+usability-tasks\s*$\n(.*?)\n^```$', re.M | re.S)
+FLOW_START, FLOW_END = '<!-- FLOW:START -->', '<!-- FLOW:END -->'
+
+
+def parse_usability_tasks(text, ids, mk=''):
+    """Parse the ```json usability-tasks block. Returns (tasks, [(level, message), ...])."""
+    import json
+
+    blocks = list(TASK_BLOCK.finditer(text or ''))
+    if not blocks:
+        return [], [('warn', 'usability-test.md has no ```json usability-tasks block — the session runner needs one')]
+    if len(blocks) > 1:
+        return [], [('error', f'usability-test.md has {len(blocks)} ```json usability-tasks blocks — keep one')]
+    try:
+        data = json.loads(blocks[0].group(1))
+    except (ValueError, TypeError) as exc:
+        return [], [('error', f'usability-test.md task block is not valid JSON — {exc}')]
+    problems = []
+    if not isinstance(data, dict):
+        return [], [('error', 'usability-test.md task block must be an object')]
+    if data.get('version') != 1:
+        problems.append(('error', f"usability-test.md task block version must be 1, found {data.get('version')!r}"))
+    embedded = re.search(r'<script\b[^>]*\bid="dk-usability-tasks"[^>]*>(.*?)</script>', mk or '', re.S | re.I)
+    if embedded:
+        try:
+            if json.loads(embedded.group(1)) != data:
+                problems.append(('error', 'mock.html embedded dk-usability-tasks JSON does not match usability-test.md'))
+        except (ValueError, TypeError):
+            problems.append(('error', 'mock.html embedded dk-usability-tasks JSON is not valid JSON'))
+    entry = data.get('entry')
+    if not isinstance(entry, str) or entry not in ids:
+        problems.append(('error', f'usability-test.md task block entry {entry!r} is not a screen in the inventory'))
+    tasks = data.get('tasks')
+    if not isinstance(tasks, list) or not 1 <= len(tasks) <= 20:
+        return [], problems + [('error', 'usability-test.md task block tasks must be an array of 1–20 items')]
+    seen = set()
+    for i, task in enumerate(tasks, 1):
+        where = f'usability-test.md task #{i}'
+        if not isinstance(task, dict):
+            problems.append(('error', f'{where} is not an object'))
+            continue
+        tid = task.get('id')
+        if not isinstance(tid, str) or not re.fullmatch(r'T[0-9]+', tid):
+            problems.append(('error', f'{where}: id must look like T1'))
+            continue
+        where = f'usability-test.md task {tid}'
+        if tid in seen:
+            problems.append(('error', f'{where}: id is used twice'))
+        seen.add(tid)
+        title = task.get('title')
+        if not isinstance(title, str) or not 1 <= len(title) <= 120:
+            problems.append(('error', f'{where}: title must be 1–120 characters'))
+        scenario = task.get('scenario')
+        if not isinstance(scenario, str) or not 1 <= len(scenario) <= 1000:
+            problems.append(('error', f'{where}: scenario must be 1–1000 characters'))
+        start = task.get('start', entry)
+        if not isinstance(start, str) or start not in ids:
+            problems.append(('error', f'{where}: start {start!r} is not a screen in the inventory'))
+        screens = task.get('screens', [])
+        if screens is not None and (not isinstance(screens, list) or not all(isinstance(s, str) for s in screens)):
+            problems.append(('error', f'{where}: screens must be an array of screen ids'))
+        else:
+            for s in screens or []:
+                if s not in ids:
+                    problems.append(('error', f'{where}: screens lists {s!r}, which is not in the inventory'))
+        success = task.get('success')
+        if not isinstance(success, dict):
+            problems.append(('error', f'{where}: success must be an object'))
+            continue
+        screen = success.get('screen')
+        if not isinstance(screen, str) or screen not in ids:
+            problems.append(('error', f'{where}: success.screen {screen!r} is not a screen in the inventory'))
+        state = success.get('state')
+        if state is not None and not isinstance(state, str):
+            problems.append(('error', f'{where}: success.state must be a string when set'))
+        marker = success.get('marker')
+        if marker is not None:
+            if marker != tid:
+                problems.append(('error', f'{where}: success.marker must equal the task id ({tid})'))
+            if mk and f'data-task-success="{marker}"' not in mk:
+                problems.append(('warn', f'{where}: no element has data-task-success="{marker}"'))
+        if state and mk and isinstance(screen, str):
+            m = re.search(rf'<section\b[^>]*\bid="{re.escape(screen)}:mock"[^>]*>(.*?)</section>', mk, re.S)
+            if m and f'data-state="{state}"' not in m.group(1):
+                problems.append(('warn', f'{where}: success.state "{state}" is not a state of "{screen}"'))
+        notes = task.get('notes')
+        if notes is not None and (not isinstance(notes, str) or len(notes) > 500):
+            problems.append(('error', f'{where}: notes must be a string of at most 500 characters'))
+    return tasks, problems
+
+
+def _attr(attrs, name):
+    m = re.search(rf'\b{re.escape(name)}\s*=\s*(?:"([^"]*)"|\'([^\']*)\')', attrs, re.I)
+    return (m.group(1) if m.group(1) is not None else m.group(2)) if m else None
+
+
+def _base_target(value):
+    """Normalize a data-goto/showScreen target; return (base, error)."""
+    raw = (value or '').strip().strip('#')
+    if raw.endswith(':mock'):
+        raw = raw[:-5]
+    if not raw or ':' in raw or not re.fullmatch(ID, raw):
+        return None, f'target {value!r} is not a screen id'
+    return raw, None
+
+
+def flow_mermaid(ids, edges):
+    def node(sid):
+        return 'n_' + re.sub(r'[^A-Za-z0-9_]', '_', sid)
+    lines = ['flowchart LR']
+    for sid in sorted(ids):
+        lines.append(f'  {node(sid)}["{sid}"]')
+    for a, b in sorted(edges):
+        if a in ids and b in ids:
+            lines.append(f'  {node(a)} --> {node(b)}')
+    return '\n'.join(lines)
+
+
+def _screen_body(mk, sid):
+    m = re.search(rf'<section\b[^>]*\bid="{re.escape(sid)}"[^>]*>(.*?)</section>', mk, re.S)
+    return m.group(1) if m else ''
+
+
+def flow_checks(folder, mk, mk_sections, task_ids=None):
+    """P3: data-goto/showScreen targets, unreachable screens, dead links and the design.md flow block."""
+    ids = {sid[:-5] for sid in mk_sections if sid.endswith(':mock')}
+    if not ids:
+        return
+    task_ids = set(task_ids or [])
+    edges = set()
+    markers = set()
+    entries = set()
+    for sid, attrs in sorted(mk_sections.items()):
+        if re.search(r'\bdata-entry\b', attrs):
+            base = sid[:-5] if sid.endswith(':mock') else sid
+            entries.add(base)
+        body = _screen_body(mk, sid)
+        # data-goto / data-goto-state / data-task-success on any opening tag in the screen
+        for tag in re.finditer(r'<([A-Za-z][\w-]*)\b([^>]*)>', body):
+            name, raw = tag.group(1).lower(), tag.group(2)
+            goto = _attr(raw, 'data-goto')
+            state = _attr(raw, 'data-goto-state')
+            task = _attr(raw, 'data-task-success')
+            if task:
+                markers.add(task)
+                if task_ids and task not in task_ids:
+                    warn(f'mock "{sid}": data-task-success="{task}" has no matching task in usability-test.md')
+            if goto is None:
+                if state is not None:
+                    warn(f'mock "{sid}": data-goto-state="{state}" has no data-goto')
+                continue
+            target, bad = _base_target(goto)
+            if bad:
+                if goto.strip() == '':
+                    err(f'mock "{sid}": data-goto is empty — use a screen id or "none"')
+                elif goto.strip().lower() != 'none':
+                    err(f'mock "{sid}": {bad}')
+                continue
+            if goto.strip().lower() == 'none':
+                continue
+            base = target
+            if base not in ids:
+                err(f'mock "{sid}": data-goto="{goto}" points to a screen that does not exist')
+                continue
+            edges.add((sid[:-5], base))
+            if state is not None:
+                target_body = _screen_body(mk, base + ':mock')
+                if f'data-state="{state}"' not in target_body:
+                    warn(f'mock "{sid}": data-goto-state="{state}" is not a state of "{base}"')
+            if re.search(r'\bonclick\s*=\s*"[^"]*showScreen', raw, re.I):
+                warn(f'mock "{sid}": an element has both data-goto and onclick showScreen — keep one')
+            if name not in ('a', 'button', 'input', 'select', 'textarea', 'form'):
+                if 'tabindex' not in raw:
+                    close = body.find(f'</{name}>', tag.end())
+                    inner = body[tag.end():close if close >= 0 else tag.end()]
+                    if re.search(r'<(a|button|input|select|textarea)\b', inner, re.I):
+                        warn(f'mock "{sid}": data-goto on <{name}> wraps a focusable control — put it on the inner control')
+                    if name not in ('tr', 'li', 'form') and re.search(r'<(input|select|textarea)\b', inner, re.I):
+                        warn(f'mock "{sid}": data-goto on <{name}> captures clicks on form fields — use a form or a link')
+        for call in re.finditer(r"showScreen\(\s*['\"]([^'\"]+)['\"]", body):
+            target, bad = _base_target(call.group(1))
+            if target and target in ids:
+                edges.add((sid[:-5], target))
+        for link in re.finditer(r'<a\b([^>]*)>(.*?)</a>', body, re.S):
+            raw, text = link.group(1), re.sub(r'<[^>]+>', ' ', link.group(2))
+            href = _attr(raw, 'href')
+            if href is None or href.strip() not in ('', '#') and not href.strip().lower().startswith('javascript:'):
+                continue
+            if (_attr(raw, 'data-goto') is not None or _attr(raw, 'data-goto-state') is not None
+                    or re.search(r'\bonclick\b', raw, re.I) or 'showScreen' in raw):
+                continue
+            label = re.sub(r'\s+', ' ', text).strip()[:40] or '<link>'
+            warn(f'mock "{sid}": link "{label}" has no destination — add data-goto or data-goto="none"')
+
+    entry = 'login' if 'login' in ids else (sorted(entries)[0] if entries else None)
+    if entry is None:
+        err('mock: no entry screen — add data-entry to a .screen or create login')
+        entry = sorted(ids)[0]
+    seen = {entry}
+    queue = [entry]
+    while queue:
+        cur = queue.pop(0)
+        for a, b in edges:
+            if a == cur and b not in seen:
+                seen.add(b)
+                queue.append(b)
+    for sid in sorted(ids - seen - {'design-system'}):
+        warn(f'mock: screen "{sid}" is not reachable from entry "{entry}"')
+    design = folder / 'design.md'
+    if design.exists():
+        text = design.read_text(encoding='utf-8')
+        mermaid = flow_mermaid(ids, edges)
+        if FLOW_START in text and FLOW_END in text:
+            block = text.split(FLOW_START, 1)[1].split(FLOW_END, 1)[0].strip()
+            if block != mermaid:
+                err('design.md FLOW block is out of sync — run scripts/sync_diagrams.py --flow design.md mock.html')
+        elif FLOW_START in text or FLOW_END in text:
+            warn('design.md has only one FLOW marker — add both <!-- FLOW:START --> and <!-- FLOW:END -->')
+        else:
+            warn('design.md has no <!-- FLOW:START --> block — add one and run sync_diagrams.py --flow')
+
+
+def a11y_report_checks(folder, ids_inv):
+    """A6: design-qa.md ## Accessibility table."""
+    f = folder / 'design-qa.md'
+    if not f.exists():
+        return
+    body = section(f.read_text(encoding='utf-8'), '## Accessibility')
+    if body is None:
+        warn('design-qa.md has no "## Accessibility" section — add the screen × A1–A4 table')
+        return
+    t = tables(body)
+    if not t:
+        warn('design-qa.md "## Accessibility" has no table')
+        return
+    header, rows = t[0]
+    need = ('screen', 'a1 name', 'a2 target size', 'a3 keyboard', 'a4 structure')
+    missing = [c for c in need if c not in header]
+    if missing:
+        err(f'design-qa.md Accessibility table lacks column(s) {", ".join(missing)}')
+        return
+    allowed = {'pass', 'warn', 'fail', 'n/a', 'ignored'}
+    seen = set()
+    for row in rows:
+        screen = row.get('screen', '').strip()
+        if screen != 'all' and screen not in ids_inv:
+            err(f'design-qa.md Accessibility: screen "{screen}" is not in the design.md inventory')
+        seen.add(screen)
+        for col in need[1:]:
+            value = row.get(col, '').strip().lower()
+            if value not in allowed:
+                err(f'design-qa.md Accessibility {screen or "?"}: {col} "{row.get(col, "")}" must be pass/warn/fail/n/a/ignored')
+            if value == 'ignored' and not row.get('notes', '').strip():
+                warn(f'design-qa.md Accessibility {screen or "?"}: {col} is ignored without a note')
+    if 'all' not in seen:
+        for sid in sorted(ids_inv - seen):
+            warn(f'design-qa.md Accessibility has no row for screen "{sid}"')
+
+
+A11Y_JS = r"""
+  const vis = (el) => {
+    if (!el || el.closest('[aria-hidden="true"],[hidden]')) return false;
+    const s = getComputedStyle(el);
+    if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) === 0) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  };
+  const txt = (el) => {
+    const c = el.cloneNode(true);
+    c.querySelectorAll('[aria-hidden="true"],.anno,.pin,.pin-tag').forEach((x) => x.remove());
+    return (c.textContent || '').replace(/\s+/g, ' ').trim();
+  };
+  const ignore = (el, rule) => {
+    for (let e = el; e; e = e.parentElement) {
+      const names = (e.getAttribute('data-a11y-ignore') || '').split(/\s+/);
+      if (names.includes(rule)) {
+        const why = (e.getAttribute('data-a11y-why') || '').trim();
+        return { on: true, why };
+      }
+    }
+    return { on: false, why: '' };
+  };
+  const nameOf = (el) => {
+    const refs = (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean);
+    if (refs.length) {
+      const t = refs.map((id) => document.getElementById(id)).filter(Boolean).map(txt).join(' ').trim();
+      if (t) return t;
+    }
+    const aria = (el.getAttribute('aria-label') || '').trim();
+    if (aria) return aria;
+    if (el.labels && el.labels.length) {
+      const t = [...el.labels].map(txt).join(' ').trim();
+      if (t) return t;
+    }
+    if (el.tagName === 'IMG') return el.getAttribute('alt') || '';
+    if (el.tagName === 'INPUT' && ['submit', 'reset', 'button'].includes((el.type || '').toLowerCase())) return el.value || '';
+    const t = txt(el);
+    if (t) return t;
+    return (el.getAttribute('title') || '').trim();
+  };
+  const hasExplicitName = (el) => Boolean(
+    (el.getAttribute('aria-label') || '').trim() || el.getAttribute('aria-labelledby') ||
+    (el.labels && el.labels.length) || (el.tagName === 'IMG' && el.hasAttribute('alt'))
+  );
+  const add = (out, rule, level, msg, el, token) => {
+    if (level === 'warning' && token) {
+      const ig = ignore(el, token);
+      if (ig.on && ig.why) return;
+      if (ig.on) msg += ' (data-a11y-ignore without data-a11y-why)';
+    }
+    out.push({ rule, level, msg });
+  };
+"""
+
+A11Y_PAGE_JS = "(sid) => {" + A11Y_JS + r"""
+  const root = document.getElementById(sid);
+  if (!root) return [{ rule: 'A0', level: 'error', msg: 'screen not found' }];
+  const out = [];
+  const controls = 'a[href],button,input:not([type="hidden"]),select,textarea,[role="button"],[role="link"],[role="tab"],[role="checkbox"],[role="radio"],summary';
+  root.querySelectorAll(controls).forEach((el) => {
+    if (!vis(el)) return;
+    const n = nameOf(el);
+    if (!n) {
+      add(out, 'A1', 'error', 'control <' + el.tagName.toLowerCase() + '> has no accessible name', el, null);
+    } else if (!hasExplicitName(el) && !txt(el) && el.getAttribute('title')) {
+      add(out, 'A1', 'error', 'icon-only control relies on title — add aria-label: ' + n.slice(0, 40), el, null);
+    }
+  });
+  const h1 = [...root.querySelectorAll('h1')].filter(vis);
+  if (h1.length !== 1) add(out, 'A4', 'error', 'expected exactly one visible h1, found ' + h1.length, root, null);
+  let prev = 0;
+  [...root.querySelectorAll('h1,h2,h3,h4,h5,h6')].filter(vis).forEach((h) => {
+    const level = Number(h.tagName[1]);
+    if (level > prev + 1) add(out, 'A4', 'warning', 'heading level jumps from h' + prev + ' to ' + h.tagName.toLowerCase(), h, 'heading');
+    prev = level;
+  });
+  if (![...root.querySelectorAll('main,[role="main"],nav,[role="navigation"]')].some(vis)) {
+    add(out, 'A4', 'error', 'screen has no main/nav landmark', root, null);
+  }
+  root.querySelectorAll('img').forEach((img) => {
+    if (vis(img) && !img.hasAttribute('alt')) add(out, 'A4', 'error', 'img has no alt attribute', img, null);
+  });
+  root.querySelectorAll('input[aria-invalid="true"],select[aria-invalid="true"],textarea[aria-invalid="true"]').forEach((el) => {
+    if (!vis(el)) return;
+    const ids = (el.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
+    const ok = ids.length && ids.every((id) => {
+      const d = document.getElementById(id);
+      return d && txt(d).length > 0;
+    });
+    if (!ok) add(out, 'A4', 'error', 'aria-invalid control has no non-empty aria-describedby error text', el, null);
+  });
+  root.querySelectorAll('[role="dialog"]').forEach((el) => {
+    if (!vis(el)) return;
+    if (!el.hasAttribute('aria-modal') || !(el.getAttribute('aria-labelledby') || '').trim()) {
+      add(out, 'A4', 'warning', 'dialog is missing aria-modal or aria-labelledby', el, 'dialog');
+    }
+  });
+  return out;
+}"""
+
+A11Y_TARGET_JS = "(sid) => {" + A11Y_JS + r"""
+  const root = document.getElementById(sid);
+  if (!root) return [];
+  const out = [];
+  const sel = 'a[href],button,input:not([type="hidden"]),select,textarea,[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="tab"],summary,[tabindex]:not([tabindex="-1"])';
+  root.querySelectorAll(sel).forEach((el) => {
+    if (!vis(el) || el.disabled) return;
+    const st = getComputedStyle(el);
+    if (el.tagName === 'A' && (st.display === 'inline' || el.closest('.mk-breadcrumb, nav[aria-label="Breadcrumb"]'))) {
+      const before = (el.previousSibling && el.previousSibling.textContent || '').trim();
+      const after = (el.nextSibling && el.nextSibling.textContent || '').trim();
+      if (before || after || el.closest('.mk-breadcrumb, nav[aria-label="Breadcrumb"]')) return; // inline text / breadcrumb
+    }
+    let r = el.getBoundingClientRect();
+    if (el.labels && el.labels.length) {
+      [...el.labels].forEach((lab) => {
+        const lr = lab.getBoundingClientRect();
+        if (lr.width > 0 && lr.height > 0) {
+          const left = Math.min(r.left, lr.left), top = Math.min(r.top, lr.top);
+          const right = Math.max(r.right, lr.right), bottom = Math.max(r.bottom, lr.bottom);
+          r = { left, top, width: right - left, height: bottom - top };
+        }
+      });
+    }
+    const size = r.width.toFixed(1) + '×' + r.height.toFixed(1);
+    const label = nameOf(el).slice(0, 48) || el.tagName.toLowerCase();
+    if (r.width < 24 || r.height < 24) {
+      out.push({ rule: 'A2', level: 'error', msg: 'target ' + size + ' is under 24×24: ' + label });
+    } else if (r.width < 44 || r.height < 44) {
+      const ig = ignore(el, 'target-size');
+      if (ig.on && ig.why) return;
+      const extra = ig.on ? ' (data-a11y-ignore without data-a11y-why)' : '';
+      out.push({ rule: 'A2', level: 'warning', msg: 'target ' + size + ' is under 44×44' + extra + ': ' + label });
+    }
+  });
+  return out;
+}"""
+
+A11Y_FOCUS_LIST_JS = "(sid) => {" + A11Y_JS + r"""
+  const root = document.getElementById(sid);
+  if (!root) return [];
+  const sel = 'a[href],button,input:not([type="hidden"]),select,textarea,[tabindex]:not([tabindex="-1"]),[contenteditable="true"]';
+  return [...root.querySelectorAll(sel)].filter((el) => vis(el) && !el.disabled && el.getAttribute('tabindex') !== '-1').map((el, i) => {
+    el.setAttribute('data-dk-focus', String(i));
+    const r = el.getBoundingClientRect();
+    return { i, top: r.top, left: r.left, label: (nameOf(el) || el.tagName.toLowerCase()).slice(0, 40) };
+  });
+}"""
+
+A11Y_FOCUS_INFO_JS = """() => {
+  const el = document.activeElement;
+  const i = el && el.getAttribute && el.getAttribute('data-dk-focus');
+  if (i === null || i === undefined) return null;
+  const s = getComputedStyle(el);
+  const ring = (s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 2) ||
+    (s.boxShadow && s.boxShadow !== 'none');
+  return { i: Number(i), ring: Boolean(ring) };
+}"""
+
+
+def a11y_browser_checks(files, mk_sections):
+    """A1–A4 browser rules on every mock screen. Playwright is optional, like contrast."""
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        warn('playwright not installed — skipped accessibility checks (A1–A4)')
+        return
+    uri = files['mk'].resolve().as_uri() + '?frame=1'
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        try:
+            desktop = b.new_page(viewport={'width': 1440, 'height': 900})
+            mobile = b.new_page(viewport={'width': 390, 'height': 844})
+            for pg in (desktop, mobile):
+                pg.goto(uri, wait_until='domcontentloaded')
+                pg.wait_for_timeout(1200)
+            for sid in sorted(mk_sections):
+                if sid == 'design-system:mock':  # component gallery: demo controls, not a user screen
+                    continue
+                for pg in (desktop, mobile):
+                    pg.evaluate("(id) => showScreen(id)", sid)
+                    pg.wait_for_timeout(120)
+                findings = desktop.evaluate(A11Y_PAGE_JS, sid) + mobile.evaluate(A11Y_TARGET_JS, sid)
+                for f in findings:
+                    msg = f'mockup "{sid}" [a11y {f["rule"]}]: {f["msg"]}'
+                    (err if f['level'] == 'error' else warn)(msg)
+                # A3: Tab order, focus visibility, trap
+                focus = desktop.evaluate(A11Y_FOCUS_LIST_JS, sid)
+                if focus:
+                    expected = [x['i'] for x in sorted(focus, key=lambda x: (int(x['top'] // 8), x['left']))]
+                    actual, traps = [], False
+                    desktop.evaluate("() => document.activeElement && document.activeElement.blur()")
+                    for _ in range(len(focus) + 2):
+                        desktop.keyboard.press('Tab')
+                        info = desktop.evaluate(A11Y_FOCUS_INFO_JS)
+                        if not info:
+                            break
+                        if info['i'] in actual:
+                            traps = True
+                            break
+                        actual.append(info['i'])
+                        if not info['ring']:
+                            warn(f'mockup "{sid}" [a11y A3]: focused control has no visible focus ring: {next(x["label"] for x in focus if x["i"] == info["i"])}')
+                    missing = sorted(set(expected) - set(actual))
+                    if missing:
+                        labels = ', '.join(next(x['label'] for x in focus if x['i'] == i) for i in missing[:3])
+                        err(f'mockup "{sid}" [a11y A3]: control(s) never receive focus: {labels}')
+                    if traps:
+                        err(f'mockup "{sid}" [a11y A3]: focus cycles before every control is reached')
+                    order = {i: n for n, i in enumerate(expected)}
+                    prev = -1
+                    for i in actual:
+                        if order.get(i, -1) < prev:
+                            warn(f'mockup "{sid}" [a11y A3]: tab order jumps backward at {next(x["label"] for x in focus if x["i"] == i)}')
+                            break
+                        prev = order.get(i, prev)
+                desktop.evaluate("() => document.querySelectorAll('[data-dk-focus]').forEach((e) => e.removeAttribute('data-dk-focus'))")
+        finally:
+            b.close()
 
 
 def browser_checks(files, mk_sections, all_icons=()):
+
+
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
