@@ -1017,6 +1017,45 @@ def runner_checks(browser, root):
     ctx.close()
 
 
+def unsaved_task_end_check(browser, root):
+    """3.3: End with a started-but-unsaved task keeps it in an incomplete session."""
+    def check(cond, what):
+        if not cond:
+            fail(f'runner unsaved end: {what}')
+    ctx = browser.new_context(viewport={'width': 1440, 'height': 900})
+    ctx.add_init_script("window.DESIGN_KIT_TASKS = {tasks:[{id:'T1',title:'First',scenario:'One.',start:'login',success:{screen:'po-list'}},{id:'T2',title:'Second',scenario:'Two.',start:'login',success:{screen:'po-list'}}]}")
+    pg = ctx.new_page(); pg.route('https://**', block_cdn); pg.on('pageerror', lambda e: fail(f'runner unsaved JS: {e}'))
+    pg.goto(root.resolve().as_uri() + '/mock.html', wait_until='domcontentloaded', timeout=60000); pg.wait_for_timeout(1800)
+    with pg.expect_popup() as pop:
+        pg.click('#run-session')
+    mod = pop.value; mod.route('https://**', block_cdn); mod.on('pageerror', lambda e: fail(f'runner unsaved moderator JS: {e}'))
+    mod.wait_for_timeout(1400)
+    with mod.expect_popup() as pop2:
+        mod.click('#mod-open')
+    part = pop2.value; part.route('https://**', block_cdn); part.on('pageerror', lambda e: fail(f'runner unsaved participant JS: {e}'))
+    part.wait_for_selector('body', timeout=15000); part.wait_for_timeout(1400)
+    mod.click('#mod-start'); part.wait_for_timeout(700)
+    frame = [f for f in part.frames if f != part.main_frame][0]
+    frame.locator('.screen.active button', has_text='Sign in').first.click(); part.wait_for_timeout(700)
+    mod.click('[data-outcome=pass]'); mod.click('[data-seq="6"]')
+    mod.click('#mod-save'); mod.wait_for_timeout(1200)
+    saved = mod.evaluate("JSON.parse(localStorage.getItem('design-kit.session.last'))")
+    check(saved.get('state') == 'incomplete' and len(saved.get('tasks', [])) == 1, 'the first task was not saved')
+    # Start the second task and end without Save: it must stay, and the session must not complete.
+    mod.select_option('#mod-task', '1'); mod.click('#mod-start'); part.wait_for_timeout(700)
+    check('Task 2 of 2' in part.inner_text('#proto-task'), 'the second task did not start')
+    with mod.expect_download():
+        mod.click('#mod-end')
+    mod.wait_for_timeout(600)
+    saved = mod.evaluate("JSON.parse(localStorage.getItem('design-kit.session.last'))")
+    check(saved.get('state') == 'incomplete', 'End marked the session complete although the current task was never saved')
+    check(len(saved.get('tasks', [])) == 2 and saved['tasks'][1].get('id') == 'T2',
+          'End dropped the started-but-unsaved task')
+    check(not saved['tasks'][1].get('outcome'), 'the unsaved task was saved with an outcome')
+    check('not saved' in mod.inner_text('#mod-status'), 'the moderator did not say the current task was not saved')
+    ctx.close()
+
+
 def embedded_tasks_check(browser, root):
     """3.3: mock.html carries usability tasks inline so file:// can run a session."""
     def check(cond, what):
@@ -1285,6 +1324,7 @@ def main():
         browser = p.chromium.launch()
         prototype_checks(browser, PROJECTS['example'])
         runner_checks(browser, PROJECTS['example'])
+        unsaved_task_end_check(browser, PROJECTS['example'])
         embedded_tasks_check(browser, PROJECTS['example'])
         usability_server_checks(browser, PROJECTS['example'])
         browser.close()

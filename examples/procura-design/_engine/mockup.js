@@ -941,7 +941,7 @@
 
     /* moderator side */
     let modTasks = [], modParticipant = null, modIndex = 0, modTask = null;
-    let modClicks = 0, modMisclicks = 0, modPath = [], modStartedAt = '', modTaskStartedAt = '', modTaskEndedAt = '', modOutcome = '', modSeq = 0, modComplete = false;
+    let modClicks = 0, modMisclicks = 0, modPath = [], modStartedAt = '', modTaskStartedAt = '', modTaskEndedAt = '', modOutcome = '', modSeq = 0, modComplete = false, modTaskSaved = false;
     let modSession = null, modRemote = null, modCreating = null, modSaving = null;
     const modToken = protoParams.get('token') || (Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
     function modStatus(text) { const el = $('mod-status'); if (el) el.textContent = text; }
@@ -1066,6 +1066,18 @@
       }
       return { ok: false, error: 'stale_revision' };
     }
+    function currentTaskRow() {
+      const endedAt = modTaskEndedAt || new Date().toISOString();
+      const startedAt = modTaskStartedAt || endedAt;
+      const durationMs = Math.max(0, Date.parse(endedAt) - Date.parse(startedAt));
+      const row = {
+        id: modTask.id, startedAt, endedAt, durationMs, clicks: modClicks, misclicks: modMisclicks,
+        path: modPath.length ? modPath : [modTask.start || modTask.entry || ''],
+        notes: ($('mod-notes')?.value || '').slice(0, 2000),
+      };
+      if (modOutcome && modSeq) { row.outcome = modOutcome; row.seq = modSeq; }
+      return row;
+    }
     async function modSave() {
       if (!modTask) { modStatus('Start a task first.'); return; }
       if (!modOutcome || !modSeq) { modStatus('Choose an outcome and a SEQ score first.'); return; }
@@ -1079,13 +1091,10 @@
       session.state = 'incomplete';
       session.revision = modRemote ? modRemote.revision : (session.revision || 0);
       session.tasks = session.tasks || [];
-      const row = {
-        id: modTask.id, startedAt, endedAt, durationMs, clicks: modClicks, misclicks: modMisclicks,
-        path: modPath.length ? modPath : [modTask.start || modTask.entry || ''], outcome: modOutcome, seq: modSeq,
-        notes: ($('mod-notes')?.value || '').slice(0, 2000),
-      };
+      const row = currentTaskRow();
       const existing = session.tasks.findIndex(t => t.id === row.id);
       if (existing >= 0) session.tasks[existing] = row; else session.tasks.push(row);
+      modTaskSaved = true;
       try { localStorage.setItem('design-kit.session.last', JSON.stringify(session)); } catch {}
       const aggregate = { version: 1, date: session.date, sessions: [session] };
       try {
@@ -1138,7 +1147,7 @@
       const resetSession = () => {
         modSession = null; modRemote = null; modCreating = null;
         try { sessionStorage.removeItem('design-kit.moderator.active'); } catch {}
-        modTask = null; modComplete = false; modOutcome = ''; modSeq = 0;
+        modTask = null; modComplete = false; modTaskSaved = false; modOutcome = ''; modSeq = 0;
         modStartedAt = ''; modTaskStartedAt = ''; modTaskEndedAt = '';
         modClicks = 0; modMisclicks = 0; modPath = [];
         modPaintMetrics();
@@ -1168,7 +1177,7 @@
         modIndex = Number($('mod-task')?.value || 0);
         modTask = modTasks[modIndex];
         if (!modTask) { modStatus('No task selected.'); return; }
-        modClicks = 0; modMisclicks = 0; modPath = []; modOutcome = ''; modSeq = 0; modComplete = false;
+        modClicks = 0; modMisclicks = 0; modPath = []; modOutcome = ''; modSeq = 0; modComplete = false; modTaskSaved = false;
         modTaskStartedAt = new Date().toISOString();
         modTaskEndedAt = '';
         if (!modSession || modSession.state === 'complete') {
@@ -1198,8 +1207,14 @@
       if ($('mod-end')) $('mod-end').onclick = async () => {
         if (modSaving) { try { await modSaving; } catch {} }
         if (!modSession) { modStatus('No session to end.'); return; }
+        const unsavedTask = modTask && !modTaskSaved;
+        if (unsavedTask) {
+          const row = currentTaskRow();
+          const existing = modSession.tasks.findIndex(t => t.id === row.id);
+          if (existing >= 0) modSession.tasks[existing] = row; else modSession.tasks.push(row);
+        }
         const allDone = modSession.tasks.length > 0 && modSession.tasks.every(t => t.outcome && t.seq);
-        const nextState = allDone && !runnerActive() ? 'complete' : 'incomplete';
+        const nextState = !unsavedTask && allDone && !runnerActive() ? 'complete' : 'incomplete';
         modSession.endedAt = new Date().toISOString();
         let failure = '';
         if (location.protocol !== 'file:') {
@@ -1217,7 +1232,8 @@
           }
         } else modSession.state = nextState;
         const summary = 'Session ' + modSession.state + ' · ' + modSession.tasks.length + ' task(s) · '
-          + modSession.tasks.map(t => t.id + ' ' + t.outcome + '/SEQ ' + t.seq).join(' · ');
+          + modSession.tasks.map(t => t.id + ' ' + (t.outcome || 'not saved') + '/SEQ ' + (t.seq || '-')).join(' · ')
+          + (unsavedTask ? ' · the current task was not saved' : '');
         downloadAggregate(modSession);
         if (failure) {
           modStatus('End failed: ' + failure + '. The session stays incomplete — press End session to retry.');
