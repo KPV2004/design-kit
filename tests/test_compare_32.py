@@ -263,7 +263,12 @@ class CompareBrowserTest(unittest.TestCase):
         page.wait_for_function("() => !document.getElementById('slider-view').hidden")
         before = self.evaluate("document.getElementById('slider-clip').querySelector('img').style.width")
         page.set_viewport_size({"width": 900, "height": 800})
-        page.wait_for_timeout(50)
+        # The resize handler runs asynchronously; wait for it instead of a fixed 50 ms (flaky).
+        page.wait_for_function(
+            """(before) => { const img = document.getElementById('slider-clip').querySelector('img');
+              const stage = document.getElementById('slider-stage').clientWidth + 'px';
+              return img.style.width !== before && img.style.width === stage; }""",
+            arg=before, timeout=5000)
         after = self.evaluate("document.getElementById('slider-clip').querySelector('img').style.width")
         stage = self.evaluate("document.getElementById('slider-stage').clientWidth + 'px'")
         self.assertNotEqual(before, after)

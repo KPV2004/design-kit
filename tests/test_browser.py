@@ -591,8 +591,12 @@ def regression_checks(browser, kind, uri):
         # DK31-04 (mock): Tab then Enter
         pg.evaluate("localStorage.removeItem('mk-feedback:'+location.pathname)")
         pg.reload(wait_until='commit'); pg.wait_for_function("document.readyState !== 'loading'"); pg.wait_for_timeout(2200)
-        pg.click('#c-mode'); pg.wait_for_timeout(200); pg.keyboard.press('Tab'); pg.wait_for_timeout(300)
+        pg.click('#c-mode'); pg.wait_for_timeout(200); pg.keyboard.press('Tab')
         frame = [f for f in pg.frames if f != pg.main_frame][0]
+        try:
+            frame.wait_for_function("!!document.activeElement.closest('.screen.active') && document.activeElement !== document.body", timeout=3000)
+        except Exception:
+            pass
         check(frame.evaluate("!!document.activeElement.closest('.screen.active') && document.activeElement !== document.body"),
               'Tab does not move focus to a mock component')
         pg.keyboard.press('Enter'); pg.wait_for_timeout(500)
@@ -937,6 +941,17 @@ def prototype_checks(browser, root):
           'the initial location.hash (base id) did not open that screen')
     check(pg.evaluate("history.state && history.state.screen") == 'po-detail:mock',
           'the initial hash was not stored with replaceState')
+    # The device frame keeps its device width on a wide screen (the desktop min-width must not leak in).
+    pg.set_viewport_size({'width': 1440, 'height': 900})
+    for device, width in (('mobile', 375), ('tablet', 768)):
+        pg.goto(root.resolve().as_uri() + f'/mock.html?prototype=1&device={device}', wait_until='domcontentloaded', timeout=60000)
+        pg.wait_for_timeout(1200)
+        box = pg.evaluate("""(() => { const f = document.getElementById('frame').getBoundingClientRect();
+          const b = document.getElementById('proto-bar').getBoundingClientRect();
+          return { w: f.width, mid: f.x + f.width / 2, barTop: b.top, vw: document.documentElement.clientWidth }; })()""")
+        check(abs(box['w'] - width) <= 1, f"the {device} prototype frame is {box['w']}px wide, not {width}px")
+        check(abs(box['mid'] - box['vw'] / 2) <= 2, f'the {device} prototype frame is not centred')
+        check(box['barTop'] >= 0, f'the prototype bar is scrolled out of view ({device})')
     ctx.close()
 
 
@@ -956,6 +971,9 @@ def runner_checks(browser, root):
     mod.wait_for_timeout(1500)
     check(mod.is_visible('#moderator'), 'the moderator panel did not open')
     check(mod.eval_on_selector_all('#mod-task option', 'els => els.length') == 2, 'the moderator did not load the tasks')
+    mod.click('#mod-start'); mod.wait_for_timeout(200)
+    check('Open the participant window first' in mod.inner_text('#mod-status'),
+          'Start task ran before the participant window was open')
     with mod.expect_popup() as pop2:
         mod.click('#mod-open')
     part = pop2.value; part.route('https://**', block_cdn); part.on('pageerror', lambda e: fail(f'runner participant JS: {e}'))
@@ -977,6 +995,9 @@ def runner_checks(browser, root):
     check('Task complete' in part.inner_text('#proto-task'), 'the participant did not complete the task')
     check('Task complete' in mod.inner_text('#mod-status'), 'the moderator did not detect success')
     mod.click('[data-outcome=pass]'); mod.click('[data-seq="6"]')
+    check(mod.get_attribute('[data-outcome=pass]', 'aria-pressed') == 'true'
+          and mod.get_attribute('[data-outcome=fail]', 'aria-pressed') == 'false'
+          and mod.get_attribute('[data-seq="6"]', 'aria-pressed') == 'true', 'the chosen outcome/SEQ is not shown as pressed')
     with mod.expect_download() as dl:
         mod.click('#mod-save')
     check(dl.value.suggested_filename.startswith('results-'), 'Save did not download the aggregate JSON')
@@ -1073,7 +1094,10 @@ def embedded_tasks_check(browser, root):
     with pg.expect_popup() as pop:
         pg.click('#run-session')
     mod = pop.value; mod.route('https://**', block_cdn); mod.on('pageerror', lambda e: fail(f'embedded tasks moderator JS: {e}'))
-    mod.wait_for_timeout(1600)
+    try:
+        mod.wait_for_function("document.querySelectorAll('#mod-task option').length >= 5", timeout=10000)
+    except Exception:
+        pass
     n = mod.eval_on_selector_all('#mod-task option', 'els => els.length')
     check(n >= 5, 'the moderator did not read the embedded tasks on file://')
     ctx.close()
@@ -1156,8 +1180,9 @@ def usability_server_checks(browser, root):
         check('Task complete' in mod.inner_text('#mod-status'), 'the moderator did not see the task succeed over http')
 
         mod.click('[data-outcome=pass]'); mod.click('[data-seq="6"]')
-        with mod.expect_download():
-            mod.click('#mod-save')
+        downloads = []
+        mod.on('download', lambda d: downloads.append(d))
+        mod.click('#mod-save')
         doc = wait_sessions(lambda d: len(d['sessions'][0].get('tasks', [])) == 1)
         check(doc is not None, 'Save did not write the task to the server')
         if doc is None:
@@ -1193,10 +1218,11 @@ def usability_server_checks(browser, root):
             pass
         check('Resumed' in mod.inner_text('#mod-status'), 'a moderator reload did not resume the server session (GET)')
 
-        with mod.expect_download():
-            mod.click('#mod-end')
+        mod.click('#mod-end')
         doc = wait_sessions(lambda d: d['sessions'][0].get('state') == 'complete')
         check(doc is not None, 'End did not put a complete session on the server')
+        mod.wait_for_timeout(500)
+        check(not downloads, 'Save/End downloaded a JSON copy although the server saved it')
         if doc is None:
             return
         done = doc['sessions'][0]

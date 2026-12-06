@@ -121,6 +121,7 @@ Checks the success metric in ux-spec.md: approvers decide on a PO quickly, and a
 | Low | cosmetic or noticed by one participant |
 
 ## Results
+<!-- RESULTS:START -->
 | Task | Success (n/5) | Median time | SEQ | Problems found (severity) | Design change |
 |---|---|---|---|---|---|
 | T1 | | | | | |
@@ -128,3 +129,4 @@ Checks the success metric in ux-spec.md: approvers decide on a PO quickly, and a
 | T3 | | | | | |
 | T4 | | | | | |
 | T5 | | | | | |
+<!-- RESULTS:END -->

@@ -97,7 +97,7 @@ body.hide-anno .anno { display:none; }
 .wf-tab { padding:6px 12px; font-size:.8rem; color:#64748b; margin-bottom:-2px; border-bottom:2px solid transparent; cursor:pointer; }
 .wf-tab.active { color:#0f172a; font-weight:600; border-bottom-color:#334155; }
 .wf-breadcrumb { display:flex; gap:6px; font-size:.75rem; color:#64748b; }
-.wf-breadcrumb > *:not(:last-child)::after { content:'/'; margin-left:6px; color:#94a3b8; }
+.wf-breadcrumb > *:not(:last-child)::after { content:'/'; content:'/' / ''; margin-left:6px; color:#94a3b8; }
 .wf-breadcrumb > *:last-child { color:#1e293b; font-weight:600; }
 .wf-pagination { display:flex; align-items:center; gap:4px; font-size:.75rem; }
 .wf-pagination > * { min-width:28px; height:28px; display:inline-flex; align-items:center; justify-content:center; border:2px solid #cbd5e1; border-radius:6px; padding:0 6px; background:#fff; }

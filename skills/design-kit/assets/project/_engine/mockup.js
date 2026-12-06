@@ -110,8 +110,8 @@
     <label class="mod-field">Task <select id="mod-task"></select></label>
     <div class="mod-actions"><button id="mod-open" type="button">Open participant window</button><button id="mod-start" type="button">Start task</button></div>
     <div class="mod-metrics"><span>Clicks <b id="mod-clicks">0</b></span><span>Misclicks <b id="mod-misclicks">0</b></span><span>Path <b id="mod-path">-</b></span></div>
-    <div class="mod-group" role="group" aria-label="Outcome"><button type="button" data-outcome="pass">Pass</button><button type="button" data-outcome="help">Pass with help</button><button type="button" data-outcome="fail">Fail</button></div>
-    <div class="mod-group" role="group" aria-label="SEQ"><span>SEQ</span><button type="button" data-seq="1">1</button><button type="button" data-seq="2">2</button><button type="button" data-seq="3">3</button><button type="button" data-seq="4">4</button><button type="button" data-seq="5">5</button><button type="button" data-seq="6">6</button><button type="button" data-seq="7">7</button></div>
+    <div class="mod-group" role="group" aria-label="Outcome"><button type="button" aria-pressed="false" data-outcome="pass">Pass</button><button type="button" aria-pressed="false" data-outcome="help">Pass with help</button><button type="button" aria-pressed="false" data-outcome="fail">Fail</button></div>
+    <div class="mod-group" role="group" aria-label="SEQ"><span>SEQ</span><button type="button" aria-pressed="false" data-seq="1">1</button><button type="button" aria-pressed="false" data-seq="2">2</button><button type="button" aria-pressed="false" data-seq="3">3</button><button type="button" aria-pressed="false" data-seq="4">4</button><button type="button" aria-pressed="false" data-seq="5">5</button><button type="button" aria-pressed="false" data-seq="6">6</button><button type="button" aria-pressed="false" data-seq="7">7</button></div>
     <label class="mod-field">Notes <textarea id="mod-notes" rows="3" maxlength="2000"></textarea></label>
     <div class="mod-actions"><button id="mod-save" type="button">Save session</button><button id="mod-end" type="button">End session</button><button id="mod-new" type="button">New participant</button></div>
   </section>
@@ -949,6 +949,8 @@
       if ($('mod-clicks')) $('mod-clicks').textContent = modClicks;
       if ($('mod-misclicks')) $('mod-misclicks').textContent = modMisclicks;
       if ($('mod-path')) $('mod-path').textContent = modPath.length ? modPath.join(' → ') : '-';
+      document.querySelectorAll('[data-outcome]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.outcome === modOutcome)));
+      document.querySelectorAll('[data-seq]').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.seq) === modSeq)));
     }
     function modSend(type, data) {
       modParticipant?.postMessage({ channel: 'dk-usability', token: modToken, type, ...(data || {}) }, '*');
@@ -1096,23 +1098,27 @@
       if (existing >= 0) session.tasks[existing] = row; else session.tasks.push(row);
       modTaskSaved = true;
       try { localStorage.setItem('design-kit.session.last', JSON.stringify(session)); } catch {}
-      const aggregate = { version: 1, date: session.date, sessions: [session] };
-      try {
-        const blob = new Blob([JSON.stringify(aggregate, null, 2)], { type: 'application/json' });
-        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'results-' + session.date + '.json'; a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-      } catch {}
+      // Download a copy only when the result cannot reach the server (file:// or a failed save).
+      const downloadCopy = () => {
+        try {
+          const aggregate = { version: 1, date: session.date, sessions: [session] };
+          const blob = new Blob([JSON.stringify(aggregate, null, 2)], { type: 'application/json' });
+          const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'results-' + session.date + '.json'; a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        } catch {}
+      };
       let serverNote = '';
       if (location.protocol !== 'file:') {
         const remote = await ensureRemoteSession();
         if (remote) {
           const res = await modPutSession(session, 'incomplete');
-          serverNote = res.ok ? 'Task saved'
-            : 'Saved locally; the server save failed (' + (res.error || res.status) + '). Press Save again to retry';
+          if (res.ok) serverNote = 'Task saved · usability/results-' + session.date + '.json';
+          else { downloadCopy(); serverNote = 'Could not save (' + (res.error || res.status) + '). Result downloaded; press Save again to retry'; }
         } else {
-          serverNote = 'Saved locally; the server is not reachable. Press Save again to retry';
+          downloadCopy();
+          serverNote = 'Could not save: the server is not reachable. Result downloaded; press Save again to retry';
         }
-      } else serverNote = 'Task saved locally';
+      } else { downloadCopy(); serverNote = 'Task saved · result downloaded'; }
       modStatus(serverNote + ' · ' + modOutcome + ' · SEQ ' + modSeq + ' · ' + Math.round(durationMs / 1000) + 's');
     }
     function initModerator() {
@@ -1174,6 +1180,10 @@
         modStatus('New participant ready — press Start task.');
       };
       if ($('mod-start')) $('mod-start').onclick = () => {
+        if (!modParticipant || modParticipant.closed) {
+          modStatus('Open the participant window first — Start unlocks when it is connected.');
+          return;
+        }
         modIndex = Number($('mod-task')?.value || 0);
         modTask = modTasks[modIndex];
         if (!modTask) { modStatus('No task selected.'); return; }
@@ -1197,8 +1207,8 @@
         if ($('mod-scenario')) $('mod-scenario').textContent = (t && t.scenario) || '';
         modStatus('Task selected; press Start task.');
       };
-      document.querySelectorAll('[data-outcome]').forEach(b => b.onclick = () => { modOutcome = b.dataset.outcome; modStatus('Outcome: ' + b.textContent); });
-      document.querySelectorAll('[data-seq]').forEach(b => b.onclick = () => { modSeq = Number(b.dataset.seq); modStatus('SEQ: ' + modSeq); });
+      document.querySelectorAll('[data-outcome]').forEach(b => b.onclick = () => { modOutcome = b.dataset.outcome; modPaintMetrics(); modStatus('Outcome: ' + b.textContent); });
+      document.querySelectorAll('[data-seq]').forEach(b => b.onclick = () => { modSeq = Number(b.dataset.seq); modPaintMetrics(); modStatus('SEQ: ' + modSeq); });
       if ($('mod-save')) $('mod-save').onclick = async () => {
         if (modSaving) return;
         modSaving = modSave();
@@ -1234,7 +1244,8 @@
         const summary = 'Session ' + modSession.state + ' · ' + modSession.tasks.length + ' task(s) · '
           + modSession.tasks.map(t => t.id + ' ' + (t.outcome || 'not saved') + '/SEQ ' + (t.seq || '-')).join(' · ')
           + (unsavedTask ? ' · the current task was not saved' : '');
-        downloadAggregate(modSession);
+        if (failure || location.protocol === 'file:') downloadAggregate(modSession);
+        else try { localStorage.setItem('design-kit.session.last', JSON.stringify(modSession)); } catch {}
         if (failure) {
           modStatus('End failed: ' + failure + '. The session stays incomplete — press End session to retry.');
           return;
