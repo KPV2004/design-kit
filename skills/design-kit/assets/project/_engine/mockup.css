@@ -66,7 +66,7 @@
   /* Form fields */
   .mk-field { display:flex; flex-direction:column; gap:.25rem; }
   .mk-label { font-size:.875rem; font-weight:500; color:rgb(var(--c-text-body)); }
-  .mk-req::after { content:' *'; color:rgb(var(--c-danger-600)); }
+  .mk-req::after { content:' *'; content:' *' / ''; color:rgb(var(--c-danger-600)); }
   .mk-input, .mk-select, .mk-textarea { width:100%; min-height:2.5rem; padding:.5rem .75rem; border:1px solid rgb(var(--c-border-input)); border-radius:var(--mk-radius);
             background:rgb(var(--c-bg-surface)); color:rgb(var(--c-text-body)); font-size:.875rem; transition: border-color .15s var(--mk-ease); }
   .mk-input::placeholder, .mk-textarea::placeholder { color:rgb(var(--c-text-muted)); }
@@ -405,6 +405,6 @@ body.moderator #moderator { display:block; }
 }
 .mk-btn-icon:focus-visible, .mk-chip:focus-visible, .mk-tab:focus-visible, .mk-page:focus-visible,
 .mk-breadcrumb a:focus-visible, .mk-check:focus-visible, .mk-check input:focus-visible,
-.mk-card:focus-visible, .mk-table tr[data-goto]:focus-visible { outline:2px solid rgb(var(--c-focus-ring)); outline-offset:2px; }
+.mk-card:focus-visible, .mk-table a:focus-visible, .mk-table tr[data-goto]:focus-visible { outline:2px solid rgb(var(--c-focus-ring)); outline-offset:2px; }
 .mk-table tr[data-goto]:focus-visible { outline-offset:-2px; }
 

@@ -941,6 +941,14 @@ def prototype_checks(browser, root):
           'the initial location.hash (base id) did not open that screen')
     check(pg.evaluate("history.state && history.state.screen") == 'po-detail:mock',
           'the initial hash was not stored with replaceState')
+    # A7: review annotations stay out of accessible names; .mk-req labels make the control aria-required.
+    frame = [f for f in pg.frames if f != pg.main_frame][0]
+    a11y = frame.evaluate("""(() => ({
+      anno: [...document.querySelectorAll('.anno')].every(a => a.getAttribute('aria-hidden') === 'true'),
+      req: [...document.querySelectorAll('label.mk-req[for]')].every(l => { const c = document.getElementById(l.htmlFor);
+        return !c || c.required || c.getAttribute('aria-required') === 'true'; }) }))()""")
+    check(a11y['anno'], 'a .anno badge is not aria-hidden (it leaks into the label name)')
+    check(a11y['req'], 'a control with a .mk-req label is not aria-required')
     # The device frame keeps its device width on a wide screen (the desktop min-width must not leak in).
     pg.set_viewport_size({'width': 1440, 'height': 900})
     for device, width in (('mobile', 375), ('tablet', 768)):

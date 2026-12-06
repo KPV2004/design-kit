@@ -900,6 +900,13 @@
     initWidgets();
     showScreen(firstId());
     setupGoto();
+    // Review annotations (numbered .anno badges) are not part of a control's accessible name;
+    // a label marked .mk-req makes its control aria-required (the visual * is alt-text empty).
+    document.querySelectorAll('.anno').forEach(a => a.setAttribute('aria-hidden', 'true'));
+    document.querySelectorAll('label.mk-req[for]').forEach(l => {
+      const c = document.getElementById(l.htmlFor);
+      if (c && !c.required && !c.hasAttribute('aria-required')) c.setAttribute('aria-required', 'true');
+    });
   } else {
     /* ---------- Shell mode: toolbar, device frame, notes ---------- */
     const $ = id => document.getElementById(id);
