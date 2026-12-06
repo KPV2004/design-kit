@@ -75,6 +75,8 @@ Rate each problem, then fix the design (and re-run verify) before the next round
 | Low | cosmetic or noticed by one participant |
 
 ## Results
+<!-- RESULTS:START -->
 | Task | Success (n/5) | Median time | SEQ | Problems found (severity) | Design change |
 |---|---|---|---|---|---|
 | T1 | | | | | |
+<!-- RESULTS:END -->

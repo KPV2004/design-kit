@@ -591,8 +591,12 @@ def regression_checks(browser, kind, uri):
         # DK31-04 (mock): Tab then Enter
         pg.evaluate("localStorage.removeItem('mk-feedback:'+location.pathname)")
         pg.reload(wait_until='commit'); pg.wait_for_function("document.readyState !== 'loading'"); pg.wait_for_timeout(2200)
-        pg.click('#c-mode'); pg.wait_for_timeout(200); pg.keyboard.press('Tab'); pg.wait_for_timeout(300)
+        pg.click('#c-mode'); pg.wait_for_timeout(200); pg.keyboard.press('Tab')
         frame = [f for f in pg.frames if f != pg.main_frame][0]
+        try:
+            frame.wait_for_function("!!document.activeElement.closest('.screen.active') && document.activeElement !== document.body", timeout=3000)
+        except Exception:
+            pass
         check(frame.evaluate("!!document.activeElement.closest('.screen.active') && document.activeElement !== document.body"),
               'Tab does not move focus to a mock component')
         pg.keyboard.press('Enter'); pg.wait_for_timeout(500)
@@ -877,6 +881,393 @@ def shared_checks(browser, root):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+
+
+def prototype_checks(browser, root):
+    """3.3 T3: data-goto (click/Enter, state/none/missing), focus/role, history, prototype
+    chrome/device frame, Exit, 375."""
+    def check(cond, what):
+        if not cond:
+            fail(f'prototype: {what}')
+    ctx = browser.new_context(viewport={'width': 1440, 'height': 900})
+    pg = ctx.new_page(); pg.route('https://**', block_cdn); pg.on('pageerror', lambda e: fail(f'prototype JS: {e}'))
+    pg.goto(root.resolve().as_uri() + '/mock.html?prototype=1&device=desktop', wait_until='domcontentloaded', timeout=60000)
+    pg.wait_for_timeout(2000)
+    check(pg.evaluate("document.body.classList.contains('proto')"), 'prototype mode did not open')
+    check(not pg.is_visible('#tb'), 'the engine toolbar is visible in prototype mode')
+    check(pg.is_visible('#proto-bar'), 'the prototype bar is missing')
+    frame = [f for f in pg.frames if f != pg.main_frame][0]
+    frame.evaluate("""(() => { const d=document.createElement('div'); d.id='dk-goto'; d.textContent='Go detail';
+      d.setAttribute('data-goto','po-detail'); d.style.cssText='position:fixed;left:8px;top:8px;z-index:99999;background:#fff;padding:8px';
+      document.body.appendChild(d); })()""")
+    pg.wait_for_timeout(300)
+    check(frame.get_attribute('#dk-goto', 'tabindex') == '0' and frame.get_attribute('#dk-goto', 'role') == 'link',
+          'a non-focusable data-goto did not get tabindex=0 and role=link')
+    frame.focus('#dk-goto'); pg.keyboard.press('Enter'); pg.wait_for_timeout(500)
+    check(pg.evaluate("document.getElementById('screen-select').value") == 'po-detail:mock', 'Enter on data-goto did not navigate')
+    check(pg.evaluate('location.hash') == '#po-detail:mock', 'data-goto did not push the screen hash')
+    pg.go_back(); pg.wait_for_timeout(400)
+    check(pg.evaluate("document.getElementById('screen-select').value") != 'po-detail:mock', 'back did not restore the screen')
+    # Enter on a control inside a data-goto container must not navigate the container.
+    frame.evaluate("""(() => { const c=document.createElement('div'); c.id='dk-nest'; c.setAttribute('data-goto','po-form');
+      c.style.cssText='position:fixed;left:8px;top:130px;width:220px;height:80px;z-index:99999;background:#fff';
+      const b=document.createElement('button'); b.id='dk-nest-btn'; b.textContent='Inner action';
+      b.style.cssText='position:absolute;right:8px;top:8px'; c.appendChild(b); document.body.appendChild(c); })()""")
+    pg.wait_for_timeout(200)
+    before = pg.evaluate("document.getElementById('screen-select').value")
+    frame.focus('#dk-nest-btn'); pg.keyboard.press('Enter'); pg.wait_for_timeout(400)
+    check(pg.evaluate("document.getElementById('screen-select').value") == before,
+          'Enter on a nested button navigated its data-goto container')
+    frame.locator('#dk-nest').click(position={'x': 8, 'y': 8}); pg.wait_for_timeout(400)
+    check(pg.evaluate("document.getElementById('screen-select').value") == 'po-form:mock',
+          'clicking the container outside its nested button did not navigate')
+    frame.evaluate("""(() => { const a=document.createElement('a'); a.id='dk-none'; a.href='#'; a.textContent='Dead'; a.setAttribute('data-goto','none');
+      a.style.cssText='position:fixed;left:8px;top:50px;z-index:99999;background:#fff;padding:8px'; document.body.appendChild(a); })()""")
+    pg.wait_for_timeout(200); frame.click('#dk-none'); pg.wait_for_timeout(250)
+    check(pg.is_visible('#proto-toast') and 'Not part of this prototype' in pg.inner_text('#proto-toast'), 'none did not toast')
+    frame.evaluate("""(() => { const b=document.createElement('button'); b.id='dk-missing'; b.textContent='Missing'; b.setAttribute('data-goto','nope');
+      b.style.cssText='position:fixed;left:8px;top:90px;z-index:99999'; document.body.appendChild(b); })()""")
+    pg.wait_for_timeout(200); frame.click('#dk-missing'); pg.wait_for_timeout(250)
+    check('This screen is not part of the prototype' in pg.inner_text('#proto-toast'), 'a missing target did not toast')
+    pg.set_viewport_size({'width': 375, 'height': 812}); pg.wait_for_timeout(400)
+    check(pg.evaluate('document.documentElement.scrollWidth') <= 375, 'prototype scrolls sideways at 375')
+    frame.evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))")
+    pg.wait_for_timeout(1500)
+    check(not pg.evaluate("document.body.classList.contains('proto')") and pg.is_visible('#tb'), 'Escape from the frame did not return to the engine shell')
+    # Schema 1.5: a first load with a screen hash uses it (base id or full :mock id) with state=default.
+    pg.goto(root.resolve().as_uri() + '/mock.html?prototype=1#po-detail', wait_until='domcontentloaded', timeout=60000)
+    pg.wait_for_timeout(1600)
+    check(pg.evaluate("document.getElementById('screen-select').value") == 'po-detail:mock',
+          'the initial location.hash (base id) did not open that screen')
+    check(pg.evaluate("history.state && history.state.screen") == 'po-detail:mock',
+          'the initial hash was not stored with replaceState')
+    # A7: review annotations stay out of accessible names; .mk-req labels make the control aria-required.
+    frame = [f for f in pg.frames if f != pg.main_frame][0]
+    a11y = frame.evaluate("""(() => ({
+      anno: [...document.querySelectorAll('.anno')].every(a => a.getAttribute('aria-hidden') === 'true'),
+      req: [...document.querySelectorAll('label.mk-req[for]')].every(l => { const c = document.getElementById(l.htmlFor);
+        return !c || c.required || c.getAttribute('aria-required') === 'true'; }) }))()""")
+    check(a11y['anno'], 'a .anno badge is not aria-hidden (it leaks into the label name)')
+    check(a11y['req'], 'a control with a .mk-req label is not aria-required')
+    # The device frame keeps its device width on a wide screen (the desktop min-width must not leak in).
+    pg.set_viewport_size({'width': 1440, 'height': 900})
+    for device, width in (('mobile', 375), ('tablet', 768)):
+        pg.goto(root.resolve().as_uri() + f'/mock.html?prototype=1&device={device}', wait_until='domcontentloaded', timeout=60000)
+        pg.wait_for_timeout(1200)
+        box = pg.evaluate("""(() => { const f = document.getElementById('frame').getBoundingClientRect();
+          const b = document.getElementById('proto-bar').getBoundingClientRect();
+          return { w: f.width, mid: f.x + f.width / 2, barTop: b.top, vw: document.documentElement.clientWidth }; })()""")
+        check(abs(box['w'] - width) <= 1, f"the {device} prototype frame is {box['w']}px wide, not {width}px")
+        check(abs(box['mid'] - box['vw'] / 2) <= 2, f'the {device} prototype frame is not centred')
+        check(box['barTop'] >= 0, f'the prototype bar is scrolled out of view ({device})')
+    ctx.close()
+
+
+def runner_checks(browser, root):
+    """3.3 T4 (local): Run session -> moderator -> participant task strip -> success ->
+    outcome/SEQ -> save; Esc never exits during a task."""
+    def check(cond, what):
+        if not cond:
+            fail(f'runner: {what}')
+    ctx = browser.new_context(viewport={'width': 1440, 'height': 900})
+    ctx.add_init_script("window.DESIGN_KIT_TASKS = {tasks:[{id:'T1',title:'Find the pending order',scenario:'Check what is waiting.',start:'login',success:{screen:'po-list'}},{id:'T2',title:'Find it again',scenario:'Do it again.',start:'login',success:{screen:'po-list'}}]}")
+    pg = ctx.new_page(); pg.route('https://**', block_cdn); pg.on('pageerror', lambda e: fail(f'runner JS: {e}'))
+    pg.goto(root.resolve().as_uri() + '/mock.html', wait_until='domcontentloaded', timeout=60000); pg.wait_for_timeout(2000)
+    with pg.expect_popup() as pop:
+        pg.click('#run-session')
+    mod = pop.value; mod.route('https://**', block_cdn); mod.on('pageerror', lambda e: fail(f'runner moderator JS: {e}'))
+    mod.wait_for_timeout(1500)
+    check(mod.is_visible('#moderator'), 'the moderator panel did not open')
+    check(mod.eval_on_selector_all('#mod-task option', 'els => els.length') == 2, 'the moderator did not load the tasks')
+    mod.click('#mod-start'); mod.wait_for_timeout(200)
+    check('Open the participant window first' in mod.inner_text('#mod-status'),
+          'Start task ran before the participant window was open')
+    with mod.expect_popup() as pop2:
+        mod.click('#mod-open')
+    part = pop2.value; part.route('https://**', block_cdn); part.on('pageerror', lambda e: fail(f'runner participant JS: {e}'))
+    part.wait_for_selector('body', timeout=15000); part.wait_for_timeout(1800)
+    check(part.evaluate("document.body.classList.contains('proto')"), 'the participant is not in prototype mode')
+    check('Waiting for the moderator' in part.inner_text('#proto-task'), 'the waiting task strip is missing')
+    mod.click('#mod-start'); part.wait_for_timeout(800)
+    check('Task 1 of 2' in part.inner_text('#proto-task'), 'the participant task strip did not start')
+    part.click('#proto-exit'); part.wait_for_timeout(200)
+    check(part.is_visible('#proto-exit-dialog'), 'Exit did not open the confirm dialog during a task')
+    part.click('#proto-keep'); part.wait_for_timeout(150)
+    frame = [f for f in part.frames if f != part.main_frame][0]
+    frame.evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))")
+    part.wait_for_timeout(300)
+    check(part.evaluate("document.body.classList.contains('proto')"), 'Esc in the frame exited the prototype during a task')
+    check(part.is_visible('#proto-exit-dialog'), 'Esc in the frame did not open the Keep testing / End session dialog during a task')
+    part.click('#proto-keep'); part.wait_for_timeout(200)
+    frame.locator('.screen.active button', has_text='Sign in').first.click(); part.wait_for_timeout(800)
+    check('Task complete' in part.inner_text('#proto-task'), 'the participant did not complete the task')
+    check('Task complete' in mod.inner_text('#mod-status'), 'the moderator did not detect success')
+    mod.click('[data-outcome=pass]'); mod.click('[data-seq="6"]')
+    check(mod.get_attribute('[data-outcome=pass]', 'aria-pressed') == 'true'
+          and mod.get_attribute('[data-outcome=fail]', 'aria-pressed') == 'false'
+          and mod.get_attribute('[data-seq="6"]', 'aria-pressed') == 'true', 'the chosen outcome/SEQ is not shown as pressed')
+    with mod.expect_download() as dl:
+        mod.click('#mod-save')
+    check(dl.value.suggested_filename.startswith('results-'), 'Save did not download the aggregate JSON')
+    saved = mod.evaluate("JSON.parse(localStorage.getItem('design-kit.session.last'))")
+    check(saved.get('state') == 'incomplete' and saved.get('sessionId', '').startswith('s_') and len(saved['tasks']) == 1,
+          'Save did not store the first task as incomplete')
+    # A second task in the same participant session appends, it does not replace or create P2.
+    mod.select_option('#mod-task', '1'); mod.click('#mod-start'); part.wait_for_timeout(700)
+    check('Task 2 of 2' in part.inner_text('#proto-task'), 'the second task did not start')
+    frame.locator('.screen.active button', has_text='Sign in').first.click(); part.wait_for_timeout(700)
+    mod.click('[data-outcome=help]'); mod.click('[data-seq="4"]')
+    mod.click('#mod-save'); mod.wait_for_timeout(1200)
+    mod.click('#mod-end'); mod.wait_for_timeout(1200)
+    saved = mod.evaluate("JSON.parse(localStorage.getItem('design-kit.session.last'))")
+    check(saved.get('state') == 'complete' and len(saved['tasks']) == 2 and saved['tasks'][0]['id'] == 'T1' and saved['tasks'][1]['id'] == 'T2',
+          'the session did not keep both tasks or did not complete at End')
+    check(saved.get('participant') == 'P1', 'the participant id changed between tasks')
+    check(mod.evaluate("sessionStorage.getItem('design-kit.moderator.active')") is None,
+          'End did not clear the active session marker')
+    check('New participant' in mod.inner_text('#mod-status'), 'End did not prompt for a new participant')
+    with mod.expect_popup() as pop3:
+        mod.click('#mod-new')
+    part2 = pop3.value; part2.route('https://**', block_cdn); part2.on('pageerror', lambda e: fail(f'runner participant 2 JS: {e}'))
+    part2.wait_for_selector('body', timeout=15000); part2.wait_for_timeout(1500)
+    mod.select_option('#mod-task', '0'); mod.click('#mod-start'); part2.wait_for_timeout(700)
+    frame2 = [f for f in part2.frames if f != part2.main_frame][0]
+    frame2.locator('.screen.active button', has_text='Sign in').first.click(); part2.wait_for_timeout(700)
+    check('Task complete' in mod.inner_text('#mod-status'), 'the new participant task did not complete')
+    mod.click('[data-outcome=pass]'); mod.click('[data-seq="5"]')
+    mod.click('#mod-save'); mod.wait_for_timeout(1200)
+    mod.click('#mod-end'); mod.wait_for_timeout(1200)
+    saved2 = mod.evaluate("JSON.parse(localStorage.getItem('design-kit.session.last'))")
+    check(saved2.get('participant') == 'P2' and len(saved2['tasks']) == 1 and saved2.get('state') == 'complete',
+          'the next participant appended to the previous complete session or did not start P2')
+    if not part.is_closed():
+        mod.close(); part.wait_for_timeout(1600)
+        check('Waiting for moderator' in part.inner_text('#proto-task'), 'closing the moderator did not show Waiting for moderator')
+    ctx.close()
+
+
+def unsaved_task_end_check(browser, root):
+    """3.3: End with a started-but-unsaved task keeps it in an incomplete session."""
+    def check(cond, what):
+        if not cond:
+            fail(f'runner unsaved end: {what}')
+    ctx = browser.new_context(viewport={'width': 1440, 'height': 900})
+    ctx.add_init_script("window.DESIGN_KIT_TASKS = {tasks:[{id:'T1',title:'First',scenario:'One.',start:'login',success:{screen:'po-list'}},{id:'T2',title:'Second',scenario:'Two.',start:'login',success:{screen:'po-list'}}]}")
+    pg = ctx.new_page(); pg.route('https://**', block_cdn); pg.on('pageerror', lambda e: fail(f'runner unsaved JS: {e}'))
+    pg.goto(root.resolve().as_uri() + '/mock.html', wait_until='domcontentloaded', timeout=60000); pg.wait_for_timeout(1800)
+    with pg.expect_popup() as pop:
+        pg.click('#run-session')
+    mod = pop.value; mod.route('https://**', block_cdn); mod.on('pageerror', lambda e: fail(f'runner unsaved moderator JS: {e}'))
+    mod.wait_for_timeout(1400)
+    with mod.expect_popup() as pop2:
+        mod.click('#mod-open')
+    part = pop2.value; part.route('https://**', block_cdn); part.on('pageerror', lambda e: fail(f'runner unsaved participant JS: {e}'))
+    part.wait_for_selector('body', timeout=15000); part.wait_for_timeout(1400)
+    mod.click('#mod-start'); part.wait_for_timeout(700)
+    frame = [f for f in part.frames if f != part.main_frame][0]
+    frame.locator('.screen.active button', has_text='Sign in').first.click(); part.wait_for_timeout(700)
+    mod.click('[data-outcome=pass]'); mod.click('[data-seq="6"]')
+    mod.click('#mod-save'); mod.wait_for_timeout(1200)
+    saved = mod.evaluate("JSON.parse(localStorage.getItem('design-kit.session.last'))")
+    check(saved.get('state') == 'incomplete' and len(saved.get('tasks', [])) == 1, 'the first task was not saved')
+    # Start the second task and end without Save: it must stay, and the session must not complete.
+    mod.select_option('#mod-task', '1'); mod.click('#mod-start'); part.wait_for_timeout(700)
+    check('Task 2 of 2' in part.inner_text('#proto-task'), 'the second task did not start')
+    with mod.expect_download():
+        mod.click('#mod-end')
+    mod.wait_for_timeout(600)
+    saved = mod.evaluate("JSON.parse(localStorage.getItem('design-kit.session.last'))")
+    check(saved.get('state') == 'incomplete', 'End marked the session complete although the current task was never saved')
+    check(len(saved.get('tasks', [])) == 2 and saved['tasks'][1].get('id') == 'T2',
+          'End dropped the started-but-unsaved task')
+    check(not saved['tasks'][1].get('outcome'), 'the unsaved task was saved with an outcome')
+    check('not saved' in mod.inner_text('#mod-status'), 'the moderator did not say the current task was not saved')
+    ctx.close()
+
+
+def embedded_tasks_check(browser, root):
+    """3.3: mock.html carries usability tasks inline so file:// can run a session."""
+    def check(cond, what):
+        if not cond:
+            fail(f'embedded tasks: {what}')
+    ctx = browser.new_context(viewport={'width': 1440, 'height': 900})
+    pg = ctx.new_page(); pg.route('https://**', block_cdn); pg.on('pageerror', lambda e: fail(f'embedded tasks JS: {e}'))
+    pg.goto(root.resolve().as_uri() + '/mock.html', wait_until='domcontentloaded', timeout=60000); pg.wait_for_timeout(2000)
+    count = pg.evaluate("""(() => {
+      const el = document.getElementById('dk-usability-tasks');
+      if (!el) return -1;
+      try { const d = JSON.parse(el.textContent); return (d.tasks || d || []).length; } catch { return -2; }
+    })()""")
+    check(count >= 5, 'mock.html has no embedded #dk-usability-tasks block with the 5 tasks')
+    with pg.expect_popup() as pop:
+        pg.click('#run-session')
+    mod = pop.value; mod.route('https://**', block_cdn); mod.on('pageerror', lambda e: fail(f'embedded tasks moderator JS: {e}'))
+    try:
+        mod.wait_for_function("document.querySelectorAll('#mod-task option').length >= 5", timeout=10000)
+    except Exception:
+        pass
+    n = mod.eval_on_selector_all('#mod-task option', 'els => els.length')
+    check(n >= 5, 'the moderator did not read the embedded tasks on file://')
+    ctx.close()
+
+
+def usability_server_checks(browser, root):
+    """3.3 T4 server mode: Start -> Save (incomplete) -> pagehide alias -> resume GET -> End.
+    The final PUT must use the latest revision so the server record becomes complete."""
+    serve = root / '_tools' / 'serve.py'
+    if not serve.exists():
+        print('skip usability server test: _tools/serve.py is missing')
+        return
+
+    def check(cond, what):
+        if not cond:
+            fail(f'usability server: {what}')
+
+    tmp = Path(tempfile.mkdtemp(prefix='dk33-usability-'))
+    project = tmp / 'project'
+    shutil.copytree(root, project)
+    sock = socket.socket(); sock.bind(('127.0.0.1', 0)); port = sock.getsockname()[1]; sock.close()
+    base = f'http://127.0.0.1:{port}'
+    proc = subprocess.Popen([sys.executable, str(project / '_tools' / 'serve.py'), '--port', str(port), '--root', str(project)],
+                            cwd=str(project), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    ctx = None
+    try:
+        ready = False
+        for _ in range(100):
+            try:
+                with urllib.request.urlopen(base + '/_feedback/ping', timeout=1) as r:
+                    if json.load(r).get('ok'):
+                        ready = True; break
+            except Exception:
+                time.sleep(0.1)
+        check(ready, 'serve.py did not answer /_feedback/ping')
+        if not ready:
+            return
+
+        def read_sessions():
+            folder = project / 'usability'
+            if not folder.exists():
+                return None
+            files = sorted(folder.glob('*.json'))
+            if not files:
+                return None
+            try:
+                return json.loads(files[-1].read_text())
+            except Exception:
+                return None
+
+        def wait_sessions(pred, timeout=12):
+            end = time.time() + timeout
+            while time.time() < end:
+                doc = read_sessions()
+                if doc and doc.get('sessions') and pred(doc):
+                    return doc
+                time.sleep(0.2)
+            return None
+
+        ctx = browser.new_context(viewport={'width': 1440, 'height': 900})
+        ctx.add_init_script("window.DESIGN_KIT_TASKS = {tasks:[{id:'T1',title:'Find the pending order',scenario:'Check what is waiting.',start:'login',success:{screen:'po-list'}}]}")
+        pg = ctx.new_page(); pg.route('https://**', block_cdn); pg.on('pageerror', lambda e: fail(f'usability server JS: {e}'))
+        pg.goto(base + '/mock.html', wait_until='domcontentloaded', timeout=60000); pg.wait_for_timeout(2000)
+        with pg.expect_popup() as pop:
+            pg.click('#run-session')
+        mod = pop.value; mod.route('https://**', block_cdn); mod.on('pageerror', lambda e: fail(f'usability moderator JS: {e}'))
+        mod.wait_for_timeout(1500)
+        with mod.expect_popup() as pop2:
+            mod.click('#mod-open')
+        part = pop2.value; part.route('https://**', block_cdn); part.on('pageerror', lambda e: fail(f'usability participant JS: {e}'))
+        part.wait_for_selector('body', timeout=15000); part.wait_for_timeout(1500)
+        mod.click('#mod-start'); part.wait_for_timeout(800)
+
+        frame = [f for f in part.frames if f != part.main_frame][0]
+        frame.locator('.screen.active button', has_text='Sign in').first.click()
+        try:
+            mod.wait_for_function("document.querySelector('#mod-status').textContent.includes('Task complete')", timeout=8000)
+        except Exception:
+            pass
+        check('Task complete' in mod.inner_text('#mod-status'), 'the moderator did not see the task succeed over http')
+
+        mod.click('[data-outcome=pass]'); mod.click('[data-seq="6"]')
+        downloads = []
+        mod.on('download', lambda d: downloads.append(d))
+        mod.click('#mod-save')
+        doc = wait_sessions(lambda d: len(d['sessions'][0].get('tasks', [])) == 1)
+        check(doc is not None, 'Save did not write the task to the server')
+        if doc is None:
+            return
+        # The file is written before the page parses the PUT response; wait for the page to adopt
+        # the new revision so the pagehide beacon below carries it (the real race the app must survive).
+        try:
+            mod.wait_for_function("document.querySelector('#mod-status').textContent.includes('Task saved')", timeout=8000)
+        except Exception:
+            pass
+        check('Task saved' in mod.inner_text('#mod-status'), 'the moderator did not report a successful server save')
+        saved = doc['sessions'][0]
+        check(saved.get('state') == 'incomplete', 'Save did not leave the server record incomplete')
+        check(saved.get('sessionId', '').startswith('s_'), 'the server record has no session id')
+        rev_saved = saved.get('revision', 0)
+
+        # pagehide uses the POST alias (sendBeacon); the record keeps the latest revision.
+        mod.evaluate("window.dispatchEvent(new Event('pagehide'))")
+        doc = wait_sessions(lambda d: d['sessions'][0].get('revision', 0) > rev_saved)
+        check(doc is not None, 'pagehide did not send the session to the server (POST alias)')
+        if doc is None:
+            return
+        beacon = doc['sessions'][0]
+        check(beacon.get('state') == 'incomplete' and len(beacon.get('tasks', [])) == 1,
+              'the pagehide update lost the task or changed the state')
+        rev_beacon = beacon.get('revision', 0)
+
+        # A moderator reload resumes from GET and keeps the revision.
+        mod.reload(wait_until='domcontentloaded'); mod.wait_for_timeout(1600)
+        try:
+            mod.wait_for_function("document.querySelector('#mod-status').textContent.includes('Resumed')", timeout=8000)
+        except Exception:
+            pass
+        check('Resumed' in mod.inner_text('#mod-status'), 'a moderator reload did not resume the server session (GET)')
+
+        mod.click('#mod-end')
+        doc = wait_sessions(lambda d: d['sessions'][0].get('state') == 'complete')
+        check(doc is not None, 'End did not put a complete session on the server')
+        mod.wait_for_timeout(500)
+        check(not downloads, 'Save/End downloaded a JSON copy although the server saved it')
+        if doc is None:
+            return
+        done = doc['sessions'][0]
+        check(done.get('revision', 0) > rev_beacon, 'End reused an old revision instead of the latest one')
+        check(len(done.get('tasks', [])) == 1 and done['tasks'][0].get('outcome') == 'pass'
+              and done['tasks'][0].get('seq') == 6, 'the completed server record lost the saved task')
+        check('Session complete' in mod.inner_text('#mod-status'), 'the moderator did not report the completed session')
+
+        # A completed session must not absorb the next participant: New participant + Start
+        # creates a second server record instead of PUTting into the complete one.
+        if not part.is_closed():
+            part.close(); mod.wait_for_timeout(400)  # the reloaded moderator has no handle to close it
+        with mod.expect_popup() as pop3:
+            mod.click('#mod-new')
+        part2 = pop3.value; part2.route('https://**', block_cdn); part2.on('pageerror', lambda e: fail(f'usability participant 2 JS: {e}'))
+        part2.wait_for_selector('body', timeout=15000); part2.wait_for_timeout(1200)
+        mod.select_option('#mod-task', '0'); mod.click('#mod-start'); part2.wait_for_timeout(1500)
+        doc = wait_sessions(lambda d: len(d['sessions']) == 2, 12)
+        check(doc is not None, 'Start after End did not create a second server session')
+        if doc is not None:
+            first = next((s for s in doc['sessions'] if s.get('sessionId') == done['sessionId']), None)
+            second = next((s for s in doc['sessions'] if s.get('sessionId') != done['sessionId']), None)
+            check(first is not None and first.get('state') == 'complete', 'the completed session changed')
+            check(second is not None and second.get('state') in ('started', 'incomplete'),
+                  'the new participant did not start its own session')
+            check(second is not None and second.get('participant') != 'P1', 'the new session reused the participant id')
+    finally:
+        if ctx is not None:
+            ctx.close()
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main():
     try:
         from playwright.sync_api import sync_playwright
@@ -963,6 +1354,13 @@ def main():
             browser.close()
         browser = p.chromium.launch()
         shared_checks(browser, PROJECTS['example'])
+        browser.close()
+        browser = p.chromium.launch()
+        prototype_checks(browser, PROJECTS['example'])
+        runner_checks(browser, PROJECTS['example'])
+        unsaved_task_end_check(browser, PROJECTS['example'])
+        embedded_tasks_check(browser, PROJECTS['example'])
+        usability_server_checks(browser, PROJECTS['example'])
         browser.close()
 
     print(f'\n{len(failures)} failure(s)')

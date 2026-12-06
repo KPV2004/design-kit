@@ -244,7 +244,7 @@ Every screen in the app. IDs match the wireframe and mockup.
 | po-list | Purchase orders | Purchasing | ✅ | ✅ | R2, R4 | MVP | approved | table → cards on mobile |
 | po-detail | Purchase order detail | Purchasing | ✅ | ✅ | R2, R4 | MVP | approved | approve / reject |
 | po-form | New purchase order | Purchasing | ✅ | ✅ | R3 | MVP | approved | |
-| not-found | Page not found | System | ✅ | — | — | MVP | approved | |
+| not-found | Page not found | System | ✅ | ✅ | — | MVP | approved | |
 
 ## 8. Voice & tone
 Procura talks like a helpful colleague in purchasing: short, specific, no blame. Strings live in the ux-spec copy deck and Notifications; Thai copy uses neutral polite language without ครับ/ค่ะ in UI labels.
@@ -276,3 +276,25 @@ Procura talks like a helpful colleague in purchasing: short, specific, no blame.
 | email-header | email | 1200x200 | png | — | TBD | needed | shown at 600 wide; never svg |
 | empty-orders | web | 240x160 | svg | po-list | TBD | needed | first-use empty state |
 
+
+## 10. Flow
+
+<!-- FLOW:START -->
+```mermaid
+flowchart LR
+  n_design_system["design-system"]
+  n_login["login"]
+  n_not_found["not-found"]
+  n_po_detail["po-detail"]
+  n_po_form["po-form"]
+  n_po_list["po-list"]
+  n_login --> n_po_list
+  n_not_found --> n_po_list
+  n_po_detail --> n_po_list
+  n_po_form --> n_po_detail
+  n_po_form --> n_po_list
+  n_po_list --> n_po_detail
+  n_po_list --> n_po_form
+  n_po_list --> n_po_list
+```
+<!-- FLOW:END -->

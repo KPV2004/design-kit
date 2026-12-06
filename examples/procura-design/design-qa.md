@@ -33,6 +33,18 @@
 | a11y | ux-spec Accessibility table: announcements, focus on open / return, tab order | keyboard only + VoiceOver |
 | motion | motion token ±20ms; nothing moves under reduced motion | DevTools animations panel; OS setting |
 
+## Accessibility
+Skeleton — fill each cell after the A1–A4 run (static check + browser). Values: `pass`, `warn`, `fail`, `n/a`, `ignored`; `ignored` needs a Note naming the token and reason.
+
+| Screen | A1 Name | A2 Target size | A3 Keyboard | A4 Structure | Notes |
+|---|---|---|---|---|---|
+| login | n/a | n/a | n/a | n/a | Not run yet |
+| po-list | n/a | n/a | n/a | n/a | Not run yet |
+| po-detail | n/a | n/a | n/a | n/a | Not run yet |
+| po-form | n/a | n/a | n/a | n/a | Not run yet |
+| not-found | n/a | n/a | n/a | n/a | Not run yet |
+| all | n/a | n/a | n/a | n/a | No `data-a11y-ignore` in the mock yet; list each ignore here when one is added |
+
 ## Build review
 **Scope:** every screen with Status `approved` × every state in the ux-spec States matrix × `mobile` 375px · `tablet` at `md` · `desktop` at `lg` × Default and Dark.
 **Reference:** `mock.html?frame=1#<screen-id>:mock` beside the build.

@@ -54,6 +54,55 @@ Checks the success metric in ux-spec.md: approvers decide on a PO quickly, and a
 - **Success:** returns to the order list in one step
 - **Watch for:** whether "We can't find that page" is understood as the order being gone
 
+```json usability-tasks
+{
+  "version": 1,
+  "entry": "login",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Sign in and find what is waiting for you",
+      "scenario": "You've just come out of a meeting. Check whether anything is waiting for your approval.",
+      "start": "login",
+      "screens": ["login", "po-list"],
+      "success": { "screen": "po-list" }
+    },
+    {
+      "id": "T2",
+      "title": "Approve a routine order",
+      "scenario": "Siam Steel's order for the Rayong plant is expected. Approve it.",
+      "start": "po-list",
+      "screens": ["po-list", "po-detail"],
+      "success": { "screen": "po-list", "marker": "T2" }
+    },
+    {
+      "id": "T3",
+      "title": "Reject an order with a reason",
+      "scenario": "The order from Thai Logistics Partners is a duplicate. Send it back to the requester.",
+      "start": "po-list",
+      "screens": ["po-list", "po-detail"],
+      "success": { "screen": "po-list", "marker": "T3" }
+    },
+    {
+      "id": "T4",
+      "title": "Raise a new order and recover from an error",
+      "scenario": "Order 120 steel sheets from Siam Steel for the Plant cost center, needed by 5 December.",
+      "start": "po-list",
+      "screens": ["po-list", "po-form", "po-detail"],
+      "success": { "screen": "po-detail", "marker": "T4" }
+    },
+    {
+      "id": "T5",
+      "title": "Follow a broken link",
+      "scenario": "A colleague sent you a link to an old order. Open it and get back to your orders.",
+      "start": "not-found",
+      "screens": ["not-found", "po-list"],
+      "success": { "screen": "po-list", "marker": "T5" }
+    }
+  ]
+}
+```
+
 ## Measures
 | Measure | How | Target |
 |---|---|---|
@@ -72,6 +121,7 @@ Checks the success metric in ux-spec.md: approvers decide on a PO quickly, and a
 | Low | cosmetic or noticed by one participant |
 
 ## Results
+<!-- RESULTS:START -->
 | Task | Success (n/5) | Median time | SEQ | Problems found (severity) | Design change |
 |---|---|---|---|---|---|
 | T1 | | | | | |
@@ -79,3 +129,4 @@ Checks the success metric in ux-spec.md: approvers decide on a PO quickly, and a
 | T3 | | | | | |
 | T4 | | | | | |
 | T5 | | | | | |
+<!-- RESULTS:END -->

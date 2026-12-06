@@ -298,6 +298,43 @@ python3 _tools/export_react.py            # → export/react/
 
 อ่าน `mock.html` และตาราง component mapping ใน design.md §5.1: แถวที่ class ตรงจะกลายเป็น component ของโปรเจกต์พร้อม import ตาม `Source`; แถวที่ระบุ TBD จะสร้าง component ให้โดยคง markup เดิมและใส่ TODO ให้ restyle · พร้อม `tokens/` จาก `export_tokens.py`, `manifest.json` และ README สำหรับ Vite/Next.js · ผลลัพธ์เป็น **โค้ดตั้งต้น ไม่ใช่โค้ด production**: ไม่มี data fetching, interaction ของ engine กลายเป็น `TODO(engine)`, `data-state` เป็น prop `state` โดยแสดงเฉพาะ state แรก และยังต้องตรวจ accessibility · CI ตรวจโครงสร้างด้วย Python จึงไม่ต้องใช้ Node
 
+## โหมด prototype และการทดสอบผู้ใช้ (3.3)
+
+### กดใช้ prototype
+
+เติม `?prototype=1` ท้าย mock (หรือกด **Prototype** ใน toolbar) เครื่องมือรีวิว หมุด และ notes จะหายไป เหลือเฉพาะหน้าจอในกรอบอุปกรณ์ที่เลือก · Esc ออกได้ · ปุ่ม back/forward ของเบราว์เซอร์ย้อนหน้าได้ · ทางเดินมาจาก markup: `data-goto="po-list"` บนปุ่ม/ลิงก์/แถวกดได้ทั้งคลิกและ Enter, `data-goto-state="error"` เปิด state ด้วย, `data-goto="none"` บอกว่าตั้งใจไม่ให้ไปไหน (toast "Not part of this prototype") · `onclick="showScreen(...)"` เดิมยังใช้ได้
+
+### รัน usability session
+
+งานทดสอบอยู่ใน `usability-test.md` เป็นบล็อก ```json usability-tasks บล็อกเดียว (id, title, scenario, หน้าเริ่ม, หน้าที่คาด, success screen/state/marker) · moderator เริ่ม task ผู้ทดสอบเห็นแค่ชื่อกับ scenario และ runner เก็บเวลา คลิก misclick และ path ของหน้าจอ · จบด้วย **Pass**, **Pass with help** หรือ **Fail** พร้อม SEQ 1–7
+
+ถ้ารัน `serve.py` อยู่ session จะถูกสร้างตอน **Start** (id จาก server, revision 0) และอัปเดตตอน Save/abandon และ moderator เปิดต่อจากแท็บอื่นได้ · บน `file://` runner อ่าน task JSON ที่ฝังใน `mock.html` จาก:
+
+```bash
+python3 _tools/sync_tasks.py             # usability-test.md → script block ใน mock.html
+```
+
+แล้วดาวน์โหลดผลเป็น `usability/results-<date>.json` · ตอน pagehide ใช้ POST alias ของ update เพราะ `sendBeacon` ทำ PUT ไม่ได้ เป็น best effort (body เกิน ~64KB อาจถูกทิ้ง) และ record started ยังอยู่
+
+สรุปผลเป็นตาราง:
+
+```bash
+python3 _tools/usability_report.py       # เติมตารางระหว่าง RESULTS markers
+```
+
+ตารางมี success n/N (นับเฉพาะ `pass`), median time, SEQ เฉลี่ย และหน้าที่กลับมาบ่อยที่สุด · นับเฉพาะ session ที่ `complete`; started/incomplete แยกบรรทัดและไม่ถูกนับเป็น success
+
+### ตรวจ flow และ accessibility
+
+```bash
+python3 _tools/sync_diagrams.py --flow design.md mock.html
+python3 _tools/verify.py .
+```
+
+flow chart สร้างจาก edge `data-goto`/`showScreen` ที่ valid (หน้าที่ยังไม่มี edge แสดงเป็น node เดี่ยว) และ `verify.py` ตรวจ target ที่ไม่มีจริง, หน้าที่ไปไม่ถึงจาก entry, control ที่ไม่มีปลายทาง และ `data-task-success` ที่ไม่ตรง task · accessibility ตรวจ A1 ชื่อ, A2 ขนาดเป้าที่ 390 px, A3 ลำดับโฟกัส และ A4 โครงหน้า · ใช้ `data-a11y-ignore="target-size"` พร้อม `data-a11y-why` เพื่อบันทึกข้อยกเว้นที่ตั้งใจ (ปิด error ไม่ได้)
+
+ข้อจำกัด: การบันทึก session ร่วมกัน/resume/revision ต้องมี `serve.py`; screen reader และพฤติกรรม CI Playwright 1.49.1 ยังไม่ได้ยืนยัน; browser check A2/A3 รันเฉพาะเครื่องที่มี Playwright
+
 ## โครงสร้าง repo
 
 ```
@@ -309,7 +346,7 @@ skills/design-kit/   ตัว skill (ส่วนที่ถูกติดต
   SKILL.md               ขั้นตอนการทำงานสำหรับ Claude
   references/            สี, icon, pattern ของ ERP/เว็บ/มือถือ, dev diagram, accessibility
   assets/project/        template โปรเจกต์ (ไฟล์เนื้อหา + _engine/)
-  scripts/               verify.py, sync_diagrams.py, export_tokens.py, serve.py, snapshot.py, export_react.py
+  scripts/               verify.py, sync_diagrams.py, sync_tasks.py, export_tokens.py, serve.py, snapshot.py, export_react.py, usability_report.py
 examples/procura-design/ โปรเจกต์ดีไซน์เต็มรูปแบบที่สร้างด้วย skill — ใช้เป็นชุดทดสอบและ live demo บนหน้า docs
 tests/                   unit test (สคริปต์) และ browser test (engine, contrast ทุก theme)
 tools/
